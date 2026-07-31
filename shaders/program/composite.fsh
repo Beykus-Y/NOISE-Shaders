@@ -1,5 +1,6 @@
 
 uniform sampler2D colortex0;
+uniform sampler2D colortex3;
 uniform sampler2D depthtex1;
 #if defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 uniform sampler2D noise_bloom_sampler;
@@ -104,6 +105,17 @@ void main() {
 		finalColor *= transmittance;
 		float underwaterFog = 1.0 - exp(-waterDistance * 0.020);
 		vec3 underwaterColor = mix(vec3(0.008, 0.040, 0.065), vec3(0.018, 0.115, 0.155), daylight);
+		// The opaque surface behind water carries real Minecraft sky and block
+		// light. Without this gate, fixed blue in-scattering made sealed flooded
+		// caves brighter with distance even though the water surface was dark.
+		vec2 underwaterLightMetadata = texture(colortex3, texcoord).gb;
+		float underwaterSkyVisibility = smoothstep(0.14, 0.82,
+			underwaterLightMetadata.x);
+		float underwaterBlockVisibility = smoothstep(0.10, 0.82,
+			underwaterLightMetadata.y);
+		float underwaterLightVisibility = max(underwaterSkyVisibility,
+			underwaterBlockVisibility);
+		underwaterColor *= mix(0.006, 1.0, underwaterLightVisibility);
 		finalColor = mix(finalColor, underwaterColor, underwaterFog * 0.82);
 	} else if (isEyeInWater == 2) {
 		float opaqueDepth = texture(depthtex1, texcoord).r;

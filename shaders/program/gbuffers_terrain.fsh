@@ -40,6 +40,7 @@ flat in int blockMaterialId;
 
 #include "/lib/noise_common.glsl"
 #include "/lib/noise_options.glsl"
+#include "/lib/noise_materials.glsl"
 #include "/lib/noise_shadows.glsl"
 
 /* RENDERTARGETS: 0,3 */
@@ -48,7 +49,8 @@ layout(location = 1) out vec4 temporalShadowData;
 
 void main() {
 	color = texture(gtexture, texcoord) * glcolor;
-	temporalShadowData = vec4(0.0, 0.0, 0.0, 1.0);
+	vec3 terrainAlbedo = color.rgb;
+	temporalShadowData = vec4(0.0, lmcoord.y, lmcoord.x, 1.0);
 	vec3 lightmapColor = texture(lightmap, lmcoord).rgb;
 
 	// The lightmap supplies only motivated Minecraft light. Make its low end
@@ -86,6 +88,17 @@ void main() {
 		* noiseDirectionalTint(daylight);
 	color.rgb *= mix(vec3(1.0), vec3(1.10, 0.86, 0.62), nightFactor * localLight * 0.34);
 
+	#if !defined NETHER && !defined END
+	// Preserve NOISE's dark cave identity. Only sealed, unlit Overworld terrain
+	// is deepened: skylight, Minecraft block light and held lights smoothly
+	// remove the effect, so motivated illumination stays readable and cinematic.
+	float heldLightVisibility = smoothstep(0.025, 0.42,
+		max(heldLighting.r, max(heldLighting.g, heldLighting.b)));
+	float caveIsolation = (1.0 - smoothstep(0.10, 0.70, lmcoord.y))
+		* (1.0 - max(localLight, heldLightVisibility));
+	color.rgb *= mix(1.0, CAVE_BRIGHTNESS, caveIsolation);
+	#endif
+
 	// Rain darkens and cools surfaces that face upward; a small sky sheen gives
 	// wet ground a readable response without turning it into a mirror.
 	vec3 worldNormal = normalize(mat3(gbufferModelViewInverse) * normalize(normal));
@@ -102,6 +115,16 @@ void main() {
 	color.rgb *= mix(vec3(1.0), vec3(0.46, 0.60, 0.66), wetSurface * 0.82);
 	float wetSheen = wetSurface * puddlePattern * smoothstep(0.25, 1.0, lmcoord.y);
 	color.rgb += vec3(0.095, 0.130, 0.160) * wetSheen;
+
+	// Authored cave materials are evaluated from the unlit texture so their
+	// mineral pixels remain visible in darkness without making the host rock or
+	// nearby walls self-illuminated. Their default HDR level stays below the
+	// broad bloom threshold; the strength slider can deliberately restore it.
+	vec3 caveEmission = noiseCaveMaterialEmission(blockMaterialId,
+		terrainAlbedo, worldPosition, frameTimeCounter);
+	float outdoorSuppression = mix(1.0, 0.52,
+		daylight * smoothstep(0.30, 0.94, lmcoord.y));
+	color.rgb += caveEmission * outdoorSuppression;
 
 	// Emission colours are source-specific. They affect only the emitting
 	// block; nearby illumination still follows the real Minecraft lightmap.

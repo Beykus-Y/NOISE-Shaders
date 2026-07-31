@@ -8,7 +8,7 @@
 // This avoids Iris 1.10.x expanding dummy format macros to zero before parsing.
 /*
 const int colortex0Format = RGBA16F;
-const int colortex3Format = R8;
+const int colortex3Format = RGBA8;
 const int colortex4Format = R8;
 const int colortex5Format = RGBA16F;
 const int colortex6Format = RGBA16F;
@@ -16,7 +16,9 @@ const int colortex7Format = RGBA16F;
 const int shadowcolor0Format = RGBA8;
 */
 
-// Temporal metadata, colour and depth/exposure history must survive the frame
+// colortex3 stores the temporal reactive mask in red, surface skylight in
+// green, and block light in blue. Colour and depth/exposure history must
+// survive the frame
 // clear. colortex5 is also retained to preserve the authored frozen-scene
 // behaviour even though deferred normally overwrites its active viewport.
 const bool colortex4Clear = false;

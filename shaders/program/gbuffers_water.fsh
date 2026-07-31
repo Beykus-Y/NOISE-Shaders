@@ -320,7 +320,8 @@ void main() {
 	waterColor *= mix(0.004, 1.0, waterVisibility);
 	waterColor *= 1.0 + waveSignal * 0.030;
 	float waveCrest = smoothstep(0.55, 1.0, waveSignal) * float(WAVES);
-	waterColor += vec3(0.08, 0.12, 0.14) * waveCrest * 0.12;
+	waterColor += vec3(0.08, 0.12, 0.14) * waveCrest * 0.12
+		* waterVisibility;
 
 	vec3 normal = normalize(viewNormal);
 	vec3 authoredWorldNormal = normalize(mat3(gbufferModelViewInverse) * normal);
@@ -391,7 +392,13 @@ void main() {
 	// A restrained bright edge helps shallow banks read as a water surface.
 	float shorelineFoam = (1.0 - smoothstep(0.18, 1.10, waterThickness)) * smoothstep(0.15, 0.75, abs(normal.y));
 	if (!cameraUnderwater) {
-		waterColor = mix(waterColor, vec3(0.68, 0.82, 0.88), shorelineFoam * 0.18);
+		// Preserve the authored daytime shoreline, but local cave light only
+		// reveals a restrained edge. Previously every shallow unlit water block
+		// received 18% white and looked like a glowing sheet of ice.
+		float shorelineLighting = max(outdoorVisibility,
+			localIllumination * 0.22);
+		waterColor = mix(waterColor, vec3(0.68, 0.82, 0.88),
+			shorelineFoam * 0.18 * shorelineLighting);
 	}
 
 	float distanceFraction = clamp(length(viewPosition) / far, 0.0, 1.0);

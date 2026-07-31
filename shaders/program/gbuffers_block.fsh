@@ -41,7 +41,7 @@ layout(location = 1) out vec4 temporalShadowData;
 
 void main() {
 	color = texture(gtexture, texcoord) * glcolor;
-	temporalShadowData = vec4(0.0, 0.0, 0.0, 1.0);
+	temporalShadowData = vec4(0.0, lmcoord.y, lmcoord.x, 1.0);
 	vec3 lightmapColor = texture(lightmap, lmcoord).rgb;
 	float localLight = noiseLocalLight(lmcoord);
 	vec3 heldLighting = noiseHeldLighting(playerPosition, relativeEyePosition,
@@ -65,6 +65,13 @@ void main() {
 	color.rgb *= noiseDirectionalLightColored(viewNormal, shadowLightPosition, daylight, sunShadow)
 		* noiseDirectionalTint(daylight);
 	color.rgb *= mix(vec3(1.0), vec3(1.08, 0.87, 0.66), nightFactor * localLight * 0.30);
+	#if !defined NETHER && !defined END
+	float heldLightVisibility = smoothstep(0.025, 0.42,
+		max(heldLighting.r, max(heldLighting.g, heldLighting.b)));
+	float caveIsolation = (1.0 - smoothstep(0.10, 0.70, lmcoord.y))
+		* (1.0 - max(localLight, heldLightVisibility));
+	color.rgb *= mix(1.0, CAVE_BRIGHTNESS, caveIsolation);
+	#endif
 
 	// OptiFine feeds these block entities through gbuffers_block with a visibly
 	// hotter light response than Iris. Keep the shared material pipeline untouched

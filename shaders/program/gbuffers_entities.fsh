@@ -46,7 +46,7 @@ layout(location = 1) out vec4 temporalShadowData;
 
 void main() {
 	color = texture(gtexture, texcoord) * glcolor;
-	temporalShadowData = vec4(0.0, 0.0, 0.0, 1.0);
+	temporalShadowData = vec4(0.0, lmcoord.y, lmcoord.x, 1.0);
 	color.rgb = mix(color.rgb, entityColor.rgb, entityColor.a);
 	vec3 entityAlbedo = color.rgb;
 
@@ -73,6 +73,15 @@ void main() {
 	color.rgb *= noiseDirectionalLightColored(viewNormal, shadowLightPosition, daylight, sunShadow)
 		* noiseDirectionalTint(daylight);
 	color.rgb *= mix(vec3(1.0), vec3(1.08, 0.87, 0.66), nightFactor * localLight * 0.28);
+	#if !defined NETHER && !defined END
+	// Unlit mobs should read as silhouettes, not as evenly illuminated cut-outs.
+	// Real block light, held light and skylight restore their normal response.
+	float heldLightVisibility = smoothstep(0.025, 0.42,
+		max(heldLighting.r, max(heldLighting.g, heldLighting.b)));
+	float caveIsolation = (1.0 - smoothstep(0.10, 0.70, lmcoord.y))
+		* (1.0 - max(localLight, heldLightVisibility));
+	color.rgb *= mix(1.0, CAVE_BRIGHTNESS * 0.82, caveIsolation);
+	#endif
 	float itemEmissionMask = smoothstep(0.28, 0.72, dot(entityAlbedo, NOISE_LUMA));
 	if (currentRenderedItemId == 110) {
 		color.rgb = max(color.rgb, entityAlbedo * vec3(1.04, 0.82, 0.56) * 0.72);

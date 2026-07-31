@@ -16,6 +16,9 @@
 #define WIND 1 // [0 1]
 #define VIGNETTE 0 // [0 1]
 #define EYE_ADAPTATION 1 // [0 1]
+#define CAVE_BRIGHTNESS 0.72 // [0.55 0.65 0.72 0.85 1.00]
+#define EMISSIVE_MATERIALS 1 // [0 1]
+#define EMISSIVE_STRENGTH 0.50 // [0.25 0.50 0.75 1.00 1.25]
 
 // Post-processing. FXAA is the inexpensive fallback. Temporal resolve uses
 // reprojection and persistent colour/depth history without projection jitter;

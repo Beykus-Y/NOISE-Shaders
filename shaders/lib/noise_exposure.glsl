@@ -110,7 +110,8 @@ float noiseTargetExposure(
 	float meteredLuminance,
 	float daylight,
 	float rainStrength,
-	int cameraMedium
+	int cameraMedium,
+	float sceneSkyVisibility
 ) {
 	float authoredExposure = noiseAuthoredExposure(daylight, rainStrength);
 	#if EYE_ADAPTATION == 0
@@ -130,7 +131,11 @@ float noiseTargetExposure(
 	#elif defined(END)
 	targetExposure = clamp(targetExposure, 0.62, 3.00);
 	#else
-	targetExposure = clamp(targetExposure, 0.50, 3.20);
+	// A sealed cave must not adapt toward night-vision brightness. Actual open
+	// sky in the frame smoothly restores the previous 3.2 upper limit.
+	float interiorExposureLimit = mix(1.72, 3.20,
+		smoothstep(0.06, 0.62, sceneSkyVisibility));
+	targetExposure = clamp(targetExposure, 0.50, interiorExposureLimit);
 	#endif
 
 	if (cameraMedium == 1) {

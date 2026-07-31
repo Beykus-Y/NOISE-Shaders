@@ -2,6 +2,7 @@
 uniform sampler2D colortex0;
 uniform sampler2D depthtex1;
 uniform sampler2D noisetex;
+uniform sampler2D colortex3;
 uniform sampler2D colortex4;
 #define noiseCloudHeightMap colortex4
 #if defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
@@ -159,6 +160,12 @@ void main() {
 	float worldHeight = playerPosition.y + cameraPosition.y;
 	float daylight = noiseDaylight(sunPosition, gbufferModelView);
 	float nightFactor = noiseNight(daylight);
+	#if !defined NETHER && !defined END
+	// The green g-buffer channel carries the actual surface skylight coordinate.
+	// It prevents distance fog from treating a sealed cave wall as outdoor air.
+	float surfaceSkylight = texture(colortex3, texcoord).g;
+	float caveSkyVisibility = smoothstep(0.14, 0.82, surfaceSkylight);
+	#endif
 
 	#if AO == 1
 	// Depth-only GTAO approximation: it anchors grass, walls, and terrain
@@ -247,19 +254,32 @@ void main() {
 	#endif
 	vec3 atmosphere = noiseAtmosphereColor(fogColor, daylight, rainStrength);
 	fogAmount = clamp(fogAmount + nightFactor * smoothstep(0.16, 0.90, distanceFraction) * 0.12, 0.0, 1.0);
-	color.rgb = mix(color.rgb, atmosphere, fogAmount);
+	// Outdoors the authored blue-grey haze is unchanged. Underground, distance
+	// still removes contrast through extinction but contributes almost no sky
+	// radiance, so a deeper cavity becomes darker instead of glowing blue.
+	float caveFogAmount = fogAmount * mix(0.34, 1.0, caveSkyVisibility);
+	vec3 caveAtmosphere = atmosphere * caveSkyVisibility * caveSkyVisibility;
+	color.rgb = mix(color.rgb, caveAtmosphere, caveFogAmount);
 
 	#if VOLUMETRICS == 1
 	// A cheap forward-scattering term makes sunlit haze visible in daytime.
 	vec3 viewRay = normalize(viewPosition);
 	float forwardScatter = pow(max(dot(-viewRay, normalize(sunPosition)), 0.0), 8.0);
 	float volumeStrength = 0.055;
-	color.rgb += vec3(1.0, 0.79, 0.52) * forwardScatter * fogAmount * daylight * volumeStrength;
+	color.rgb += vec3(1.0, 0.79, 0.52) * forwardScatter * fogAmount
+		* daylight * volumeStrength * caveSkyVisibility * caveSkyVisibility;
 	#endif
 	#endif
 
 	#if VOLUMETRICS == 2
-	color.rgb += renderUltraVolumetrics(viewPosition, daylight);
+	vec3 integratedVolumetrics = renderUltraVolumetrics(viewPosition, daylight);
+	#if !defined NETHER && !defined END
+	// Endpoint skylight is a conservative cave gate. The open-sky path above is
+	// untouched, while closed surfaces no longer receive aerial sun scattering.
+	integratedVolumetrics *= 0.015 + 0.985
+		* caveSkyVisibility * caveSkyVisibility;
+	#endif
+	color.rgb += integratedVolumetrics;
 	#endif
 
 	// Keep a read-only copy of the fully lit opaque world. Transparent water
