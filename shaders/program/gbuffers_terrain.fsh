@@ -1,0 +1,117 @@
+
+uniform sampler2D lightmap;
+uniform sampler2D gtexture;
+
+uniform float alphaTestRef = 0.1;
+uniform vec3 shadowLightPosition;
+uniform vec3 sunPosition;
+uniform vec3 fogColor;
+uniform sampler2D shadowtex0;
+uniform sampler2D shadowtex1;
+uniform sampler2D shadowcolor0;
+uniform mat4 shadowModelView;
+uniform mat4 shadowProjection;
+uniform vec3 cameraPosition;
+uniform float frameTimeCounter;
+uniform int frameCounter;
+uniform int heldBlockLightValue;
+uniform int heldItemId;
+uniform int heldBlockLightValue2;
+uniform int heldItemId2;
+uniform float wetness;
+uniform float rainStrength;
+uniform mat4 gbufferModelViewInverse;
+uniform mat4 gbufferModelView;
+#ifdef IS_IRIS
+uniform vec3 relativeEyePosition;
+#else
+// OptiFine has no player-to-camera offset. Zero is exact in first person and
+// keeps held lighting camera-centred in unsupported third-person views.
+const vec3 relativeEyePosition = vec3(0.0);
+#endif
+
+in vec2 lmcoord;
+in vec2 texcoord;
+in vec4 glcolor;
+in vec3 normal;
+in vec3 playerPosition;
+in vec3 viewPosition;
+flat in int blockMaterialId;
+
+#include "/lib/noise_common.glsl"
+#include "/lib/noise_options.glsl"
+#include "/lib/noise_shadows.glsl"
+
+/* RENDERTARGETS: 0,3 */
+layout(location = 0) out vec4 color;
+layout(location = 1) out vec4 temporalShadowData;
+
+void main() {
+	color = texture(gtexture, texcoord) * glcolor;
+	temporalShadowData = vec4(0.0, 0.0, 0.0, 1.0);
+	vec3 lightmapColor = texture(lightmap, lmcoord).rgb;
+
+	// The lightmap supplies only motivated Minecraft light. Make its low end
+	// colder and its bright block-light range warmer and more concentrated.
+	float localLight = noiseLocalLight(lmcoord);
+	vec3 worldPosition = playerPosition + cameraPosition;
+	float lightFlicker = sin(worldPosition.x * 0.71 + worldPosition.z * 0.49 + frameTimeCounter * 8.0);
+	lightFlicker += sin(worldPosition.x * 1.21 - worldPosition.z * 0.37 + frameTimeCounter * 13.0) * 0.5;
+	vec3 heldLighting = noiseHeldLighting(playerPosition, relativeEyePosition,
+		heldBlockLightValue, heldItemId, heldBlockLightValue2, heldItemId2);
+	color.rgb = noiseApplyLightmap(color.rgb, lightmapColor, localLight, heldLighting);
+	color.rgb *= 1.0 + lightFlicker * 0.035 * localLight;
+	if (color.a < alphaTestRef) {
+		discard;
+	}
+
+	// Sun and moon both provide a view-space light direction. This restores
+	// readable block faces while allowing Minecraft's lightmap to remain the
+	// primary source of ambient and block light.
+	float daylight = noiseDaylight(sunPosition, gbufferModelView);
+	float nightFactor = noiseNight(daylight);
+	// Block light should remain visible in the sun, but must not make a whole
+	// village look self-illuminated at noon.
+	color.rgb *= mix(1.0, mix(0.54, 1.0, nightFactor), localLight);
+	vec3 sunShadow = noiseSunShadow(shadowtex0, shadowtex1, shadowcolor0,
+		shadowProjection, shadowModelView, gbufferModelViewInverse,
+		playerPosition, normal, shadowLightPosition, frameCounter);
+	float shadowVisibility = dot(clamp(sunShadow, vec3(0.0), vec3(1.0)), NOISE_LUMA);
+	float penumbraMask = smoothstep(0.001, 0.15, shadowVisibility)
+		* (1.0 - smoothstep(0.85, 0.999, shadowVisibility));
+	float animatedFoliage = ((blockMaterialId >= 100 && blockMaterialId <= 103) && WIND == 1)
+		? 0.45 : 0.0;
+	temporalShadowData.r = max(penumbraMask, animatedFoliage);
+	color.rgb *= noiseDirectionalLightColored(normal, shadowLightPosition, daylight, sunShadow)
+		* noiseDirectionalTint(daylight);
+	color.rgb *= mix(vec3(1.0), vec3(1.10, 0.86, 0.62), nightFactor * localLight * 0.34);
+
+	// Rain darkens and cools surfaces that face upward; a small sky sheen gives
+	// wet ground a readable response without turning it into a mirror.
+	vec3 worldNormal = normalize(mat3(gbufferModelViewInverse) * normalize(normal));
+	float upwardSurface = smoothstep(0.20, 0.90, worldNormal.y);
+	float rainWetness = max(wetness, rainStrength * 0.82);
+	float wetSurface = rainWetness * upwardSurface;
+	float puddlePattern = 0.54 + sin(worldPosition.x * 0.41) * sin(worldPosition.z * 0.37) * 0.18;
+	puddlePattern += sin(worldPosition.x * 0.83 + worldPosition.z * 0.29) * 0.10;
+	puddlePattern = clamp(puddlePattern, 0.0, 1.0);
+
+	// Wet horizontal material is visibly darker and colder, with irregular
+	// patches of dim sky sheen. The current rain strength makes it react now;
+	// wetness keeps the surface damp briefly after the storm ends.
+	color.rgb *= mix(vec3(1.0), vec3(0.46, 0.60, 0.66), wetSurface * 0.82);
+	float wetSheen = wetSurface * puddlePattern * smoothstep(0.25, 1.0, lmcoord.y);
+	color.rgb += vec3(0.095, 0.130, 0.160) * wetSheen;
+
+	// Emission colours are source-specific. They affect only the emitting
+	// block; nearby illumination still follows the real Minecraft lightmap.
+	float sourceFlicker = (0.91 + lightFlicker * 0.055) * mix(1.0, 0.34, daylight);
+	if (blockMaterialId == 110) {
+		color.rgb += vec3(1.00, 0.30, 0.055) * sourceFlicker * 0.72;
+	} else if (blockMaterialId == 111) {
+		color.rgb += vec3(0.035, 0.42, 0.82) * sourceFlicker * 0.62;
+	} else if (blockMaterialId == 112) {
+		color.rgb += vec3(0.88, 0.67, 0.28) * 0.30;
+	}
+
+}

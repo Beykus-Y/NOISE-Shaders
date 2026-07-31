@@ -1,0 +1,16 @@
+* text=auto
+
+.gitattributes text eol=lf
+.gitignore text eol=lf
+
+*.glsl text eol=lf
+*.vsh text eol=lf
+*.fsh text eol=lf
+*.csh text eol=lf
+*.properties text eol=lf
+*.lang text eol=lf
+*.mcmeta text eol=lf
+*.md text eol=lf
+
+*.png binary
+*.jpg binary
