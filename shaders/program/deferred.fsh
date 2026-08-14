@@ -93,11 +93,12 @@ float mistPattern(vec2 worldPosition) {
 }
 
 #if VOLUMETRICS == 2
-vec3 renderUltraVolumetrics(vec3 viewRayEnd, float daylight) {
+vec3 renderUltraVolumetrics(vec3 viewRayEnd, float daylight, float destinationLocalLight) {
 	return noiseIntegrateVolumetricLight(viewRayEnd, cameraPosition,
 		gbufferModelViewInverse, shadowtex0, shadowtex1, shadowcolor0,
 		shadowProjection, shadowModelView, sunPosition, shadowLightPosition,
-		far, daylight, rainStrength, frameTimeCounter, gl_FragCoord.xy);
+		far, daylight, rainStrength, frameTimeCounter, destinationLocalLight,
+		gl_FragCoord.xy);
 }
 #endif
 
@@ -116,7 +117,7 @@ void main() {
 		vec3 skyWorldDirection = normalize(mat3(gbufferModelViewInverse) * skyViewDirection);
 		color.rgb = noiseEndSkyColor(skyWorldDirection, fogColor, frameTimeCounter);
 		#if VOLUMETRICS == 2
-		color.rgb += renderUltraVolumetrics(skyViewPosition, 0.0);
+		color.rgb += renderUltraVolumetrics(skyViewPosition, 0.0, 0.0);
 		#endif
 		opaqueScene = noiseOpaqueExposureSource(color.rgb);
 		return;
@@ -124,7 +125,7 @@ void main() {
 		#if VOLUMETRICS == 2
 		vec3 skyViewPosition = projectAndDivide(gbufferProjectionInverse,
 			vec3(logicalTexcoord, 1.0) * 2.0 - 1.0);
-		color.rgb += renderUltraVolumetrics(skyViewPosition, 0.0);
+		color.rgb += renderUltraVolumetrics(skyViewPosition, 0.0, 0.0);
 		#endif
 		opaqueScene = noiseOpaqueExposureSource(color.rgb);
 		return;
@@ -146,7 +147,7 @@ void main() {
 		#if VOLUMETRICS == 2
 		vec3 skyViewPosition = projectAndDivide(gbufferProjectionInverse,
 			vec3(logicalTexcoord, 1.0) * 2.0 - 1.0);
-		color.rgb += renderUltraVolumetrics(skyViewPosition, skyDaylight);
+		color.rgb += renderUltraVolumetrics(skyViewPosition, skyDaylight, 0.0);
 		#endif
 		opaqueScene = noiseOpaqueExposureSource(color.rgb);
 		return;
@@ -160,11 +161,15 @@ void main() {
 	float worldHeight = playerPosition.y + cameraPosition.y;
 	float daylight = noiseDaylight(sunPosition, gbufferModelView);
 	float nightFactor = noiseNight(daylight);
+	float surfaceBlockLight = 0.0;
 	#if !defined NETHER && !defined END
-	// The green g-buffer channel carries the actual surface skylight coordinate.
-	// It prevents distance fog from treating a sealed cave wall as outdoor air.
-	float surfaceSkylight = texture(colortex3, texcoord).g;
+	// The green g-buffer channel carries the actual surface skylight coordinate,
+	// preventing distance fog from treating a sealed cave wall as outdoor air.
+	// The blue channel carries block light and feeds the local glow below.
+	vec2 surfaceLightMetadata = texture(colortex3, texcoord).gb;
+	float surfaceSkylight = surfaceLightMetadata.x;
 	float caveSkyVisibility = smoothstep(0.14, 0.82, surfaceSkylight);
+	surfaceBlockLight = surfaceLightMetadata.y;
 	#endif
 
 	#if AO == 1
@@ -268,11 +273,20 @@ void main() {
 	float volumeStrength = 0.055;
 	color.rgb += vec3(1.0, 0.79, 0.52) * forwardScatter * fogAmount
 		* daylight * volumeStrength * caveSkyVisibility * caveSkyVisibility;
+
+	// Warm block light bleeding into the surrounding air, brightest right at the
+	// lit surface. Kept mostly independent of distance fog -- which is close to
+	// zero right next to the camera -- so a torch reads as a small glowing
+	// pocket immediately around it, not only once real haze appears at range.
+	float localGlowDarkness = mix(1.0, 0.30, daylight);
+	float localGlowStrength = surfaceBlockLight * surfaceBlockLight *
+		localGlowDarkness * mix(0.55, 1.0, caveFogAmount);
+	color.rgb += vec3(1.00, 0.55, 0.28) * localGlowStrength * 0.55;
 	#endif
 	#endif
 
 	#if VOLUMETRICS == 2
-	vec3 integratedVolumetrics = renderUltraVolumetrics(viewPosition, daylight);
+	vec3 integratedVolumetrics = renderUltraVolumetrics(viewPosition, daylight, surfaceBlockLight);
 	#if !defined NETHER && !defined END
 	// Endpoint skylight is a conservative cave gate. The open-sky path above is
 	// untouched, while closed surfaces no longer receive aerial sun scattering.

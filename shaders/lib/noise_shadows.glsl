@@ -6,12 +6,16 @@
 #include "/lib/noise_options.glsl"
 #include "/lib/noise_shadow_space.glsl"
 
-float noiseShadowFilterRotation(int frameIndex, vec2 stableCell) {
+float noiseShadowFilterRotation(int frameIndex, vec2 rotationCell) {
 	// The colour TAA history is not a shadow denoiser: changing the PCF kernel
-	// every frame creates multiple partially accumulated silhouettes. Keep one
-	// deterministic, symmetric disk until shadows get their own visibility and
-	// variance history. The parameters remain for a shared call signature.
-	return 0.754877666;
+	// every frame creates multiple partially accumulated silhouettes, so this
+	// stays purely spatial (frameIndex unused) rather than time-varying. It
+	// used to also be a flat constant regardless of position, which meant the
+	// entire screen sampled the exact same disk orientation -- aliasing hard
+	// against Minecraft's periodic block grid once shadow started actually
+	// darkening night surfaces. Hashing a fine, fixed world-anchored cell
+	// breaks that periodicity without reintroducing frame-to-frame ghosting.
+	return noiseHash(floor(rotationCell)) * 6.28318530718;
 }
 
 vec3 noiseShadowTransmission(
@@ -104,7 +108,11 @@ vec3 noiseSunShadow(
 	// estimate it never changes the radius of the penumbra.
 	vec2 stableCell = floor(shadowPosition.xy * shadowMapSize * 0.125);
 	float blockerRotation = noiseHash(stableCell) * 6.28318530718;
-	float filterRotation = noiseShadowFilterRotation(frameIndex, stableCell);
+	// A much finer cell than the blocker pre-test: that one only needs a cheap
+	// stable early-out, while this drives the actual sampling disk and must
+	// vary quickly enough across the shadow map to break up periodic aliasing.
+	float filterRotation = noiseShadowFilterRotation(frameIndex,
+		shadowPosition.xy * shadowMapSize * 0.5);
 	// Keep the authored softness compact enough that small grass and leaf
 	// shadows retain a readable core instead of growing a bright halo.
 	float filterRadius = 1.65 * float(SHADOW_SOFTNESS);

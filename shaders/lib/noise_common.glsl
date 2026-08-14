@@ -67,6 +67,11 @@ vec3 noiseDirectionalTint(float daylight) {
 	#endif
 }
 
+// Below this, moonlight/ambient at night is floored rather than driven fully
+// to black by shadow: a sealed room should read as dim, not the same crushed
+// void as unlit cave stone, so some ambient bounce always survives.
+const float NOISE_NIGHT_SHADOW_FLOOR = 0.65;
+
 float noiseDirectionalLight(vec3 viewNormal, vec3 lightPosition, float daylight, float shadowVisibility) {
 	vec3 safeNormal = noiseSafeNormalize(viewNormal, vec3(0.0, 1.0, 0.0));
 	vec3 safeLight = noiseSafeNormalize(lightPosition, vec3(0.0, 1.0, 0.0));
@@ -74,7 +79,15 @@ float noiseDirectionalLight(vec3 viewNormal, vec3 lightPosition, float daylight,
 	#ifdef END
 	return 0.58 + facingLight * 0.62 * shadowVisibility;
 	#else
-	return mix(0.70 + facingLight * 0.10, 0.61 + facingLight * 0.78 * shadowVisibility, daylight);
+	// Moonlight previously ignored shadowVisibility entirely, so canopy and
+	// overhangs stayed at the same flat brightness as open moonlit ground.
+	// That is what read as a pale, contrast-less wash instead of the deep
+	// blue shade the shader is meant to carve out at night.
+	float nightShadowFactor = mix(NOISE_NIGHT_SHADOW_FLOOR, 1.0,
+		clamp(shadowVisibility, 0.0, 1.0));
+	float nightLighting = (0.70 + facingLight * 0.10) * nightShadowFactor;
+	float dayLighting = 0.61 + facingLight * 0.78 * shadowVisibility;
+	return mix(nightLighting, dayLighting, daylight);
 	#endif
 }
 
@@ -82,12 +95,16 @@ vec3 noiseDirectionalLightColored(vec3 viewNormal, vec3 lightPosition, float day
 	vec3 safeNormal = noiseSafeNormalize(viewNormal, vec3(0.0, 1.0, 0.0));
 	vec3 safeLight = noiseSafeNormalize(lightPosition, vec3(0.0, 1.0, 0.0));
 	float facingLight = max(dot(safeNormal, safeLight), 0.0);
+	vec3 clampedShadow = clamp(shadowTransmission, vec3(0.0), vec3(1.0));
 	#ifdef END
-	return vec3(0.58) + facingLight * 0.62
-		* clamp(shadowTransmission, vec3(0.0), vec3(1.0));
+	return vec3(0.58) + facingLight * 0.62 * clampedShadow;
 	#else
-	vec3 nightLighting = vec3(0.70 + facingLight * 0.10);
-	vec3 dayLighting = vec3(0.61) + facingLight * 0.78 * clamp(shadowTransmission, vec3(0.0), vec3(1.0));
+	// See noiseDirectionalLight: shadow now darkens moonlit surfaces too,
+	// floored so a shadowed leaf reads as deep shade, not crushed black.
+	vec3 nightShadowFactor = mix(vec3(NOISE_NIGHT_SHADOW_FLOOR), vec3(1.0),
+		clampedShadow);
+	vec3 nightLighting = vec3(0.70 + facingLight * 0.10) * nightShadowFactor;
+	vec3 dayLighting = vec3(0.61) + facingLight * 0.78 * clampedShadow;
 	return mix(nightLighting, dayLighting, daylight);
 	#endif
 }

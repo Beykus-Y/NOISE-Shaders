@@ -9,6 +9,15 @@
 
 const int NOISE_VOLUMETRIC_STEPS = 32;
 
+// Local light sources (torches, lava, lanterns) do not cast shadow-mapped
+// rays; instead the surface's own block light bleeds backward into the same
+// participating medium, brightest right next to the lit surface and fading
+// fast toward the camera. This is what turns a torch into a small glowing
+// pocket inside the surrounding dark instead of a flat lit pixel.
+const float NOISE_LOCAL_GLOW_FALLOFF = 0.55;
+const float NOISE_LOCAL_GLOW_STRENGTH = 0.22;
+const vec3 NOISE_LOCAL_GLOW_COLOR = vec3(1.00, 0.55, 0.28);
+
 float noiseVolumetricPhase(float cosineTheta, float anisotropy) {
 	float g2 = anisotropy * anisotropy;
 	float denominator = max(1.0 + g2 - 2.0 * anisotropy * cosineTheta, 0.025);
@@ -163,6 +172,7 @@ vec3 noiseIntegrateVolumetricLight(
 	float daylight,
 	float rainStrength,
 	float frameTimeCounter,
+	float destinationLocalLight,
 	vec2 screenPosition
 ) {
 	float rayLength = min(max(length(viewRayEnd) - 0.12, 0.0),
@@ -220,6 +230,19 @@ vec3 noiseIntegrateVolumetricLight(
 			cachedCloudTransmission * lightStrength * (0.10 + phase * 0.90);
 		accumulatedScattering += transmittance * scatteredFraction *
 			sampleLighting;
+
+		if (destinationLocalLight > 0.0025) {
+			// This glow comes from the lit surface itself, not from sunlight
+			// scattering in fog, so it is weighted by distance travelled rather
+			// than by the (often near-zero close to camera) ambient scattering
+			// coefficient -- otherwise it all but disappears right next to a
+			// torch in clear cave air.
+			float distanceToSurface = max(rayLength - sampleDistance, 0.0);
+			float proximity = exp(-distanceToSurface * NOISE_LOCAL_GLOW_FALLOFF);
+			accumulatedScattering += transmittance * stepLength *
+				NOISE_LOCAL_GLOW_COLOR * destinationLocalLight * proximity *
+				NOISE_LOCAL_GLOW_STRENGTH;
+		}
 		transmittance *= stepTransmittance;
 		if (transmittance < 0.018) break;
 	}
