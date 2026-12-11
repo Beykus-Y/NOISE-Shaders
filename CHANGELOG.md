@@ -16,7 +16,10 @@
   - Буферы `noise_ao_img` и `noise_ao_history_img` переведены с `rg16f` на `rg8` (-50% трафика и памяти GTAO).
   - В `deferred1.fsh` `colortex1` и `colortex2` читаются однократно, а 5-tap билатеральный апсемпл GTAO и SSGI объединён в один цикл.
   - В `composite2.csh` при `!validHistory` пропускаются Catmull-Rom выборка и neighborhood-проверка.
-- Подготовлен [PERFORMANCE_AUDIT.md](PERFORMANCE_AUDIT.md) с полной картой стадий, расчётом памяти и сценариями A/B-тестирования.
+- **Shadows & Clouds (`deferred.csh`, `gbuffers_terrain/block/entities.fsh`):**
+  - `noiseCloudPixelCanSeeSky` сокращён с 16 до 5 выборок `depthtex1`.
+  - В `gbuffers_terrain`, `gbuffers_block` и `gbuffers_entities` добавлен пропуск `noiseSunShadow` для дневных граней, отвёрнутых от света (`daylight >= 0.999 && dot(N, L) <= 0.0`).
+- Подготовлен [PERFORMANCE_AUDIT.md](PERFORMANCE_AUDIT.md) с полной картой стадий, расчётом памяти, телеметрией MSI Afterburner и сценариями A/B-тестирования.
 
 ## 0.3.0-dev (Hotfix: Dynamic Hand Lighting 2.0, Hand TAA & Grass Stability) — 2026-12-11
 

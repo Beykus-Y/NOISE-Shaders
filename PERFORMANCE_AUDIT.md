@@ -50,7 +50,17 @@
 | 3 | **Adaptive Rendering** (`noise_ssgi.glsl`, `noise_volumetrics.glsl`) | SSGI всегда пускает все `rayCount` лучей; Volumetrics 2.0 делает `mat4 * vec4` на каждом шаге и всегда идёт 16–32 шага даже в пещерах | Адаптивное число лучей SSGI (`rayCount - 1` при стабильной истории ≥6 кадров); инкрементальный shadow-координатный шаг в Volumetrics 2.0 вместо `mat4` в цикле + адаптивное число шагов по `rayLength` и ранний пропуск вне `64³` воксельной зоны | -25–33% лучей SSGI на стабильных кадрах; -40–60% шагов Volumetrics в помещениях/пещерах | Минимальный (стабильная история компенсирует 1 луч; в пещерах шаг тумана остаётся плотным) | Ожидает игрового теста |
 | 4 | **Memory & Bandwidth** (`shaders.properties`, `deferred1.fsh`) | `noise_ao_img`/`noise_ao_history_img` используют `rg16f` для [0..1] данных; `deferred1.fsh` читает `colortex1` 5 раз и `colortex2` 3 раза; `GTAO` и `SSGI` апсемплятся раздельно | Перевод `noise_ao_*` на `rg8`; единое чтение `colortex1` и `colortex2` в `deferred1.fsh`; совместный 5-tap depth+normal апсемпл для `GTAO` и `SSGI` | -50% VRAM/трафика GTAO-буферов; -60% G-buffer выборок в полноэкранном `deferred1.fsh` | 8-бит квантование GTAO (256 градаций, незаметно после денойза) | Ожидает игрового теста |
 | 5 | **Temporal Upscaling 2.0** (`composite2.csh`, `composite2.fsh`) | `composite2.csh` выполняет 5-tap Catmull-Rom, 4-tap neighborhood и чтения `colortex3`/`depthtex1` даже при `!validHistory` | Пропуск выборки истории и neighborhood-проверки при `!validHistory` (disocclusion / первый кадр / телепорт) | Экономия ~12 выборок на деокклюдированных пикселях и при смене сцены | Нет (математически эквивалентно, т.к. вес истории = 0) | Ожидает игрового теста |
-| 6 | **Performance Profiles** (`shaders.properties`) | Балансировка профилей после оптимизаций | Актуализация параметров `LOW`–`ULTRA` (прозрачное распределение ресурсов без скрытого отключения эффектов) | Сбалансированный профильный рост | Явное описание изменений профилей | Ожидает игрового теста |
+| 6 | **Shadow & Cloud Pre-tests** (`deferred.csh`, `gbuffers_terrain/block/entities.fsh`) | `noiseCloudPixelCanSeeSky` делает 16 выборок `depthtex1`; `noiseSunShadow` запускает до 32 PCF-выборок на дневных гранях, отвёрнутых от солнца | 5-tap halo-проверка неба (центр + 4 угла); пропуск `noiseSunShadow` при `daylight >= 0.999 && dot(N, L) <= 0.0` | -3.2× выборок в проверке облаков; ~40% меньше вызовов `noiseSunShadow` днём | Нет (в `noiseDirectionalLightColored` вклад `sunShadow` при `dot(N, L) <= 0` днём равен 0) | Ожидает игрового теста |
+| 7 | **Performance Profiles** (`shaders.properties`) | Балансировка профилей после оптимизаций | Актуализация параметров `LOW`–`ULTRA` (прозрачное распределение ресурсов без скрытого отключения эффектов) | Сбалансированный профильный рост | Явное описание изменений профилей | Ожидает игрового теста |
+
+---
+
+## 3a. Телеметрия MSI Afterburner (до `Performance Overhaul I`)
+
+- **`ULTRA` (`2560×1440`):** `27 FPS`, GPU `83%` (`1737 МГц`, `93 Вт`), CPU `19%` (макс. поток `42%`), VRAM `~4.1 ГБ`.
+- **`Custom` (`2560×1440`):** `41 FPS`, GPU `43%` (`1751 МГц`, `93 Вт`), CPU `33%` (макс. поток `51%`), VRAM `~4.1 ГБ`.
+
+Наблюдаемая недозагрузка GPU (особенно `43%` на `Custom`) может быть связана с совокупностью факторов, требующих подтверждения GPU/CPU-профайлером: последовательными `glMemoryBarrier` (`shadowcomp..shadowcomp3`, `deferred.csh -> deferred1.csh -> deferred1.fsh`), давлением на регистры/дивергенцией в `deferred.csh`, ежекадровым `glGenerateMipmap(colortex5)`, проходом копирования `composite1.fsh` на пути `AA_MODE == 2` и накладными расходами draw-calls в shadow pass.
 
 ---
 

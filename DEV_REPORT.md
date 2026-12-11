@@ -1,34 +1,63 @@
 # NOISE Shaders — Dev Report (`NOISE-Shaders_v0.3.0-dev`)
 
-**Текущая ветка:** `dev/0.3.0` (ответвлена от `dev/0.2.1` @ `1f05945`)  
-**Статус:** Milestone 1 (SSGI) реализован и готов к игровому тестированию.  
+**Ветка:** `dev/0.3.0` (ответвлена от `dev/0.2.1` @ `1f05945`)  
+**Контрольная точка:** `NOISE-Shaders_v0.3.0-dev` (Minecraft `26.3` Fabric, Iris `1.12.3`, Sodium `0.9.4`)  
 **Контрольные сборки:** `NOISE-Shaders_v0.2.0.zip` и `NOISE-Shaders_v0.2.1-dev` не изменялись.
 
 ---
 
-## Архитектура SSGI (`0.3.0-dev`)
+## 1. Реализованные подсистемы (`0.3.0-dev`)
 
-1. **G-Buffer экспорт (`colortex1`, `colortex2`)**
-   - `colortex1` (`RGBA8`): мировая нормаль (`rgb = n * 0.5 + 0.5`), маска валидной поверхности (`a = 1.0` для геометрии, `0.0` для неба).
-   - `colortex2` (`RGBA8`): непросвеченное альбедо поверхности для физически корректного color bleeding (`indirectRadiance * albedo`).
-   - Отключён blending для `colortex1` и `colortex2` в `shaders.properties`.
+- **SSGI v2 (`lib/noise_ssgi.glsl`, `deferred.csh`, `deferred1.csh`, `deferred1.fsh`):**
+  - Half-res (`0.5×0.5`) трассировка непрямого диффузного освещения с `colortex1` (нормали), `colortex2` (альбедо), временной репроекцией до 12 кадров, 8-tap денойзером и 5-tap билатеральным апсемплом.
+  - В `Performance Overhaul I` добавлено адаптивное сокращение числа лучей (`rayCount - 1`) при стабильной истории (`>= 6` кадров, низкое движение).
+- **Voxel Lighting 2.0 (`lib/noise_voxel_lights.glsl`, `lib/noise_voxel_lpv_pass.glsl`, `shadow.vsh`, `shadowcomp*.csh`):**
+  - Камероцентричная сетка `64³` (`r32ui` + 2× `rgba16f` LPV ping-pong) с поддержкой цветных источников света (факелы, фонари душ, редстоун, лава, froglight и др.), в т.ч. за пределами экрана в пределах воксельного объёма.
+  - В `Performance Overhaul I` добавлен shared-memory halo-тайлинг (`10×10×6` в `8×8×4` workgroup) и пропуск `imageAtomicMax(..., 0u)` в `shadow.vsh`.
+- **Volumetrics 2.0 (`lib/noise_volumetrics.glsl`, `deferred.csh`, `deferred1.csh`, `deferred1.fsh`):**
+  - Half-res raymarching с Beer–Lambert экстинкцией, dual-lobe Henyey–Greenstein фазовой функцией, воксельным рассеиванием и высотным/пещерным туманом.
+  - В `Performance Overhaul I` добавлены инкрементальный shadow-шаг вместо `mat4` в цикле, адаптивное число шагов (`6..volSteps`) и отсечение вне 32 м воксельной зоны.
+- **Dynamic Hand Lighting 2.0 (`lib/noise_hand_light.glsl`, `deferred1.fsh`):**
+  - Независимое расчётно-пространственное освещение от основной и второй руки с мировым якорением и индивидуальными цветами источников.
+- **GTAO (`lib/noise_gtao.glsl`, `deferred.csh`, `deferred1.csh`, `deferred1.fsh`):**
+  - Half-res горизонтное AO в view-space с временной репроекцией (до 8 кадров), `rg8` буферами (`noise_ao_img`, `noise_ao_history_img`) и объединённым с SSGI 5-tap апсемплом.
+- **Contact Shadows (`deferred1.fsh`):**
+  - Экранные контактные тени до 1.85 м для мелкой геометрии до добавления непрямого освещения, с пропуском крестообразной травы (`colortex1.a <= 0.88`).
 
-2. **Полуразмерный SSGI Compute + Временная репроекция (`deferred.csh`)**
-   - `noiseTraceSsgi` (`lib/noise_ssgi.glsl`): 2 / 4 / 6 лучей × 8 / 12 / 16 шагов (14–28 м) в зависимости от `SSGI` (1/2/3), с косинус-взвешенной полусферой, R2/IGN-дизерингом и backface rejection (`dot(hitViewNormal, rayDir) > 0.35`).
-   - Временное накопление до 12 кадров с проверкой disocclusion по `noise_ssgi_depth_sampler`.
+---
 
-3. **Пространственный денойзер и апсемпл (`deferred1.csh`, `deferred.fsh`)**
-   - `deferred1.csh`: 8-соседний bilateral фильтр (по нормалям `pow(..., 8.0)` и линейной глубине) сохраняет стабилизированный результат в `noise_ssgi_history_img` и текущую глубину в `noise_ssgi_depth_img`.
-   - `deferred.fsh`: 5-tap depth-aware + normal-aware upsample с интеграцией до тумана, волюметриков и `colortex5` (чтобы вода отражала уже освещённую SSGI сцену).
+## 2. Исправления графических артефактов (включая подтверждённые в игре)
 
-4. **Бюджет VRAM на 2560×1440:** ~47.9 МБ дополнительно (`colortex1` + `colortex2` + 3 half-res custom images).
+- **Обесцвечивание факелов и регрессия туннелей (`6a12021`):** устранено подавление динамического освещения и ранний клиппинг.
+- **Прямоугольные артефакты ночного неба (`8f8ab2c`):** исправлена обработка пикселей неба в Volumetrics 2.0.
+- **Угловатые тени от факела в 3-м лице (`6ccf6dc`):** источник привязан к игроку в мировом пространстве, `HAND_LIGHT_SHADOWS` отключён по умолчанию — **подтверждено в игре**.
+- **Двойные контуры и тёмные полосы на траве (`8c62d32`):** повышена реактивная маска травы (`0.90`) и исключена трава из `CONTACT_SHADOWS` — **подтверждено в игре**.
+- **Просвечивание фона через предметы от 1-го лица (`74f96b9`, `7882423`):** в `deferred1.fsh` добавлен ранний выход для пикселей рук (`depthtex0 < depthtex2 || colortex3.a < 0.5`), т.к. `gbuffers_hand` не перезаписывает `colortex1`/`colortex2` (ожидает финального подтверждения в игре совместно с Performance Overhaul I).
 
-## Проверка
+---
 
-- Статическая проверка баланса скобок, препроцессора (`#if`/`#endif`), существования всех `#include` и обёрток измерений (`world0`, `world-1`, `world1`) для `deferred1.csh` пройдена без ошибок.
-- Игровое тестирование и замеры FPS в Minecraft ожидаются.
+## 3. Результаты замеров производительности и телеметрия
 
-## Известные наблюдения для следующих этапов
+> [!NOTE]
+> Все замеры ниже относятся к состояниям **до** `Performance Overhaul I` (`6dfd7ed`–`655f69b`) и получены на разных этапах / пресетах, поэтому не являются строгим A/B-бенчмарком.
 
-- **Горизонтальные полосы на дальней поверхности воды** (отмечены в 0.2.0 и 0.2.1-dev): запланировано исследование и исправление в этапе **Water & Reflections Overhaul** (после тестирования SSGI).
-- Далее по плану: Colored Block Lighting, GTAO/Contact Shadows, Water & Reflections Overhaul.
+- **До отладки Hand Lighting / Performance Overhaul I (сцена в помещении, `BALANCED`):**
+  - `0.2.1-dev`: `p50 = 92 FPS` (`p98 = 57`, `p99.5 = 51`)
+  - `0.3.0-dev` (SSGI v2 + Voxel Lighting 1.0): `p50 = 80 FPS` (`p98 = 61`, `p99.5 = 53`)
+- **Проверка `RENDER_SCALE` (одна сцена, до Performance Overhaul I):**
+  - Нативное разрешение: `44 FPS`, `p50 = 43 FPS`
+  - EASU + Temporal (`RENDER_SCALE = 0.50`): `66 FPS`, `p50 = 68 FPS`
+- **Телеметрия MSI Afterburner (`2560×1440`, до Performance Overhaul I):**
+  - `ULTRA`: `27 FPS`, GPU `83%` (`1737 МГц`, `93 Вт`), CPU `19%` (макс. поток `42%`), VRAM `~4.1 ГБ`
+  - `Custom`: `41 FPS`, GPU `43%` (`1751 МГц`, `93 Вт`), CPU `33%` (макс. поток `51%`), VRAM `~4.1 ГБ`
+- **Статус `Performance Overhaul I` (`6dfd7ed`, `346ce2d`, `c390dd8`, `655f69b`):** изменения прошли статическую проверку препроцессора и баланса скобок на всех 228 файлах `shaders/`, но **не тестировались в игре и не имеют подтверждённого прироста FPS**.
+
+---
+
+## 4. Известные проблемы и технический долг
+
+1. **Недозагрузка GPU (`43%` на `Custom`, `83%` на `ULTRA`):** требует проверки с профайлером (Iris `F3` / GPU profiler); потенциальные причины — последовательные `glMemoryBarrier` (`shadowcomp..shadowcomp3`, `deferred.csh -> deferred1.csh -> deferred1.fsh`), давление на регистры и дивергенция в `deferred.csh`, `glGenerateMipmap` для `colortex5`, лишний проход копирования в `composite1.fsh` на пути `AA_MODE == 2` и накладные расходы draw-calls shadow pass.
+2. **Фиксированное half-res масштабирование compute:** `deferred.csh`, `deferred1.csh`, `composite.csh` работают в `0.5×0.5` от разрешения дисплея и не масштабируются от `NOISE_RENDER_SCALE`.
+3. **Горизонтальные полосы на дальней поверхности воды** (отмечены с `0.2.0`): отложено до этапа **Water & SSR 2.0**.
+4. **Просвечивание предметов в руках (`7882423`):** исправление внесено в `deferred1.fsh`, ожидает подтверждения в игре.
+5. **Ограничения вокселизации `shadow.vsh`:** геометрия вне shadow frustum / отсечённая Sodium зависит от охвата shadow pass; на краях 64³ объёма возможен мягкий переход к vanilla lightmap fallback (`30%`).
