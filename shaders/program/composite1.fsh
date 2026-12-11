@@ -36,6 +36,10 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 	// Projection jitter changes the sub-pixel sample taken by rasterization, but
 	// the temporal result itself lives on a fixed logical pixel grid. Applying
 	// jitter again during reconstruction makes history coordinates oscillate.
+	float preHandDepth = texture(depthtex2, physicalUv).r;
+	if (currentDepth + 1e-6 < preHandDepth) {
+		return vec4(currentColor, noiseTemporalEncodeSamples(1.0));
+	}
 	bool skyPixel = currentDepth >= 0.999999;
 	vec4 previousClip;
 	if (skyPixel) {

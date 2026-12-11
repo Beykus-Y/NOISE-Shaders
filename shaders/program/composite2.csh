@@ -79,6 +79,13 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 	#if AA_MODE != 2 || TEMPORAL_FRAMES <= 1
 	return vec4(currentColor, encodedCount);
 	#else
+	// Hand and held items move with the camera and animate on equip/swing without
+	// world-space motion vectors; exclude them from TAA to prevent translucency
+	// and ghosting over background terrain.
+	float preHandDepth = texelFetch(depthtex2, sourcePixel, 0).r;
+	if (currentDepth + 1e-6 < preHandDepth) {
+		return vec4(currentColor, encodedCount);
+	}
 	bool skyPixel = currentDepth >= 0.999999;
 	vec4 previousClip;
 	if (skyPixel) {
