@@ -10,6 +10,8 @@ uniform sampler2D colortex4;
 #if defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 uniform sampler2D noise_cloud_sampler;
 uniform sampler2D noise_ssgi_history_sampler;
+uniform sampler3D noise_voxel_geo_sampler;
+uniform sampler3D noise_voxel_light_b_sampler;
 #endif
 
 uniform mat4 gbufferProjectionInverse;
@@ -39,6 +41,7 @@ in vec2 texcoord;
 #include "/lib/dimensions/noise_nether.glsl"
 #include "/lib/dimensions/noise_end.glsl"
 #include "/lib/noise_render_scale.glsl"
+#include "/lib/noise_voxel_lights.glsl"
 #if VOLUMETRICS == 2
 #include "/lib/noise_volumetrics.glsl"
 #endif
@@ -284,6 +287,27 @@ void main() {
 	}
 	#endif
 
+	#if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	vec3 voxelLight = vec3(0.0);
+	float voxelGridMask = noiseVoxelGridMask(playerPosition, cameraPosition);
+	if (voxelGridMask > 0.001) {
+		vec4 voxNormSample = texture(colortex1, texcoord);
+		vec3 voxWorldNormal = voxNormSample.a > 0.5
+			? noiseSafeNormalize(voxNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0))
+			: vec3(0.0, 1.0, 0.0);
+		vec3 sampleWorldPos = playerPosition + cameraPosition + voxWorldNormal * 0.55;
+		vec3 voxelUvw = clamp(noiseVoxelWorldToUvw(sampleWorldPos, cameraPosition),
+			vec3(0.5 / NOISE_VOXEL_SIZE_F), vec3(1.0 - 0.5 / NOISE_VOXEL_SIZE_F));
+		voxelLight = max(textureLod(noise_voxel_light_b_sampler, voxelUvw, 0.0).rgb, vec3(0.0));
+		vec3 voxAlbedo = texture(colortex2, texcoord).rgb;
+		float voxAo = 1.0;
+		#if AO == 1
+		voxAo = 1.0 - occlusion * 0.30;
+		#endif
+		color.rgb += voxelLight * voxAlbedo * (float(VOXEL_LIGHT_STRENGTH) * voxelGridMask * voxAo);
+	}
+	#endif
+
 	#if DEBUG_VIEW == 1
 	#if SSGI > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 	color.rgb = indirectRadiance * surfaceAlbedo * (1.15 * float(SSGI_STRENGTH));
@@ -311,6 +335,50 @@ void main() {
 	#elif DEBUG_VIEW == 5
 	#if SSGI > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 	color.rgb = mix(vec3(0.90, 0.15, 0.10), vec3(0.15, 0.90, 0.25), ssgiConfidence);
+	#else
+	color.rgb = vec3(0.0);
+	#endif
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 6
+	#if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	color.rgb = voxelLight * texture(colortex2, texcoord).rgb * float(VOXEL_LIGHT_STRENGTH);
+	#else
+	color.rgb = vec3(0.0);
+	#endif
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 7
+	#if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	vec4 dbgNorm7 = texture(colortex1, texcoord);
+	vec3 dbgWorldN7 = dbgNorm7.a > 0.5 ? noiseSafeNormalize(dbgNorm7.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0)) : vec3(0.0, 1.0, 0.0);
+	vec3 srcUvw = clamp(noiseVoxelWorldToUvw(playerPosition + cameraPosition - dbgWorldN7 * 0.25, cameraPosition),
+		vec3(0.0), vec3(0.9999));
+	ivec3 srcCoord = clamp(ivec3(floor(srcUvw * NOISE_VOXEL_SIZE_F)), ivec3(0), ivec3(NOISE_VOXEL_SIZE - 1));
+	int srcId = int(floor(texelFetch(noise_voxel_geo_sampler, srcCoord, 0).g * 255.0 + 0.5));
+	color.rgb = srcId > 0 ? noiseVoxelLightEmission(srcId) : vec3(0.0);
+	#else
+	color.rgb = vec3(0.0);
+	#endif
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 8
+	#if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	vec4 dbgNorm8 = texture(colortex1, texcoord);
+	vec3 dbgWorldN8 = dbgNorm8.a > 0.5 ? noiseSafeNormalize(dbgNorm8.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0)) : vec3(0.0, 1.0, 0.0);
+	vec3 occUvw = clamp(noiseVoxelWorldToUvw(playerPosition + cameraPosition - dbgWorldN8 * 0.25, cameraPosition),
+		vec3(0.0), vec3(0.9999));
+	ivec3 occCoord = clamp(ivec3(floor(occUvw * NOISE_VOXEL_SIZE_F)), ivec3(0), ivec3(NOISE_VOXEL_SIZE - 1));
+	float occVal = texelFetch(noise_voxel_geo_sampler, occCoord, 0).r;
+	color.rgb = vec3(occVal);
+	#else
+	color.rgb = vec3(0.0);
+	#endif
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 9
+	#if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	color.rgb = mix(vec3(0.85, 0.15, 0.10), vec3(0.15, 0.85, 0.25), voxelGridMask);
 	#else
 	color.rgb = vec3(0.0);
 	#endif

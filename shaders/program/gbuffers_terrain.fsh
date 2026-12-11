@@ -42,6 +42,7 @@ flat in int blockMaterialId;
 #include "/lib/noise_options.glsl"
 #include "/lib/noise_materials.glsl"
 #include "/lib/noise_shadows.glsl"
+#include "/lib/noise_voxel_lights.glsl"
 
 /* RENDERTARGETS: 0,1,2,3 */
 layout(location = 0) out vec4 color;
@@ -64,6 +65,10 @@ void main() {
 	// The lightmap supplies only motivated Minecraft light. Make its low end
 	// colder and its bright block-light range warmer and more concentrated.
 	float localLight = noiseLocalLight(lmcoord);
+	#if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	float voxelFade = noiseVoxelGridMask(playerPosition, cameraPosition);
+	localLight *= mix(1.0, 0.12, voxelFade);
+	#endif
 	vec3 worldPosition = playerPosition + cameraPosition;
 	float lightFlicker = sin(worldPosition.x * 0.71 + worldPosition.z * 0.49 + frameTimeCounter * 8.0);
 	lightFlicker += sin(worldPosition.x * 1.21 - worldPosition.z * 0.37 + frameTimeCounter * 13.0) * 0.5;
@@ -146,6 +151,8 @@ void main() {
 		color.rgb += vec3(0.035, 0.42, 0.82) * sourceFlicker * 0.62;
 	} else if (blockMaterialId == 112) {
 		color.rgb += vec3(0.88, 0.67, 0.28) * 0.30;
+	} else if (blockMaterialId >= 140 && blockMaterialId <= 158) {
+		color.rgb += noiseVoxelLightEmission(blockMaterialId) * 0.24;
 	}
 
 }

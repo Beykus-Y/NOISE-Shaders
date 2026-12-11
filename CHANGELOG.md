@@ -1,5 +1,17 @@
 # NOISE Shaders — Changelog
 
+## 0.3.0-dev (Milestone 2: NOISE Voxel Lighting 1.0) — 2026-12-11
+
+### Пространственное цветное освещение (LPV 64³)
+- Реализована 3D-воксельная система распространения цветного света `64 × 64 × 64` (радиус ±32 блока вокруг камеры, всего ~5 МБ VRAM: `noise_voxel_geo_img` `RGBA8` + ping-pong `noise_voxel_light_a`/`b` `RGBA16F`):
+  - Вокселизация геометрии и источников света в `shadow.vsh` через `at_midBlock` и `mc_Entity` (работает и за пределами экрана в пределах `shadowDistance`, а также в Nether).
+  - Инкрементальное распространение света с камероцентричной репроекцией (`previousCameraPosition`) в `shadowcomp.csh` → `shadowcomp1.csh` (Low: 2 прохода) и `shadowcomp2.csh` → `shadowcomp3.csh` (Balanced/High: 4 прохода).
+  - Блокировка света непрозрачной геометрией и пропуск света через прозрачные/растительные блоки (`block.100`–`104`).
+  - Расширяемый реестр цветных источников света (`lib/noise_voxel_lights.glsl` + `block.properties`): обычные факелы/фонари, Soul Torch/Lantern/Fire, Lava, Glowstone, Sea Lantern, Shroomlight, все 3 Froglight, Redstone Torch/Lamp, Magma, Crying Obsidian/Respawn Anchor, End Rod, Beacon/Conduit, Jack o'Lantern, Copper Bulbs, цветные свечи и активные печи.
+  - Плавный переход к обычному освещению на границе 23–30 блоков и подавление двойного учёта vanilla block light внутри сетки.
+- Добавлены настройки `VOXEL_LIGHTING` (`Off`, `Low`, `Balanced`, `High`) и `VOXEL_LIGHT_STRENGTH` (`0.50`–`1.50`) в меню и профили (`POTATO`: Off, `LOW`/`MEDIUM`: Low, `BALANCED`/`HIGH`: Balanced, `ULTRA`: High).
+- Расширен `DEBUG_VIEW` режимами `6` (Только воксельный свет), `7` (Источники), `8` (Заполненность сетки), `9` (Границы сетки).
+
 ## 0.3.0-dev (Milestone 1b: Аудит и стабилизация SSGI + Diagnostic View) — 2026-12-11
 
 ### Исправлено и улучшено

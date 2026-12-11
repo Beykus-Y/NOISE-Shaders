@@ -1,4 +1,8 @@
 
+#if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+#extension GL_ARB_shader_image_load_store : enable
+#endif
+
 out vec2 texcoord;
 out vec4 glcolor;
 
@@ -11,16 +15,35 @@ in vec4 at_midBlock;
 
 #include "/lib/noise_options.glsl"
 #include "/lib/noise_shadow_space.glsl"
+#include "/lib/noise_voxel_lights.glsl"
+
+#if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+layout(rgba8) writeonly uniform image3D noise_voxel_geo_img;
+#endif
 
 void main() {
+	vec4 vertex = gl_Vertex;
+	#if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	vec3 voxPlayerPos = (shadowModelViewInverse * gl_ModelViewMatrix * vertex).xyz;
+	vec3 voxWorldPos = voxPlayerPos + cameraPosition;
+	ivec3 blockCoord = ivec3(floor(voxWorldPos + at_midBlock.xyz / 64.0));
+	ivec3 voxelCoord = blockCoord - noiseVoxelOrigin(cameraPosition);
+	if (all(greaterThanEqual(voxelCoord, ivec3(0))) &&
+		all(lessThan(voxelCoord, ivec3(NOISE_VOXEL_SIZE)))) {
+		int voxBlockId = int(floor(mc_Entity.x + 0.5));
+		bool isNonSolid = (voxBlockId >= 100 && voxBlockId <= 104);
+		float opacity = isNonSolid ? 0.0 : 1.0;
+		float lightIdNorm = noiseIsVoxelLightId(voxBlockId) ? float(voxBlockId) / 255.0 : 0.0;
+		imageStore(noise_voxel_geo_img, voxelCoord, vec4(opacity, lightIdNorm, 0.0, 1.0));
+	}
+	#endif
+
 	#ifdef NETHER
 	texcoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
 	glcolor = gl_Color;
 	gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 	return;
 	#endif
-
-	vec4 vertex = gl_Vertex;
 	#if WIND == 1
 	vec3 playerPosition = (shadowModelViewInverse * gl_ModelViewMatrix * vertex).xyz;
 	vec3 worldPosition = playerPosition + cameraPosition;

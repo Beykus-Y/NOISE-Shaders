@@ -34,6 +34,7 @@ in vec3 playerPosition;
 
 #include "/lib/noise_common.glsl"
 #include "/lib/noise_shadows.glsl"
+#include "/lib/noise_voxel_lights.glsl"
 
 /* RENDERTARGETS: 0,1,2,3 */
 layout(location = 0) out vec4 color;
@@ -52,6 +53,10 @@ void main() {
 	temporalShadowData = vec4(0.0, lmcoord.y, lmcoord.x, 1.0);
 	vec3 lightmapColor = texture(lightmap, lmcoord).rgb;
 	float localLight = noiseLocalLight(lmcoord);
+	#if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	float voxelFade = noiseVoxelGridMask(playerPosition, cameraPosition);
+	localLight *= mix(1.0, 0.12, voxelFade);
+	#endif
 	vec3 heldLighting = noiseHeldLighting(playerPosition, relativeEyePosition,
 		heldBlockLightValue, heldItemId, heldBlockLightValue2, heldItemId2);
 	color.rgb = noiseApplyLightmap(color.rgb, lightmapColor, localLight, heldLighting);
