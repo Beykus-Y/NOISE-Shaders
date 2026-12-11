@@ -81,13 +81,11 @@ vec3 noiseVolumetricIncidentColor(
 	#endif
 }
 
-vec3 noiseVolumetricShadow(
+vec3 noiseVolumetricShadowClip(
 	sampler2D shadowMapAll,
 	sampler2D shadowMapOpaque,
 	sampler2D shadowColorMap,
-	mat4 lightProjection,
-	mat4 lightModelView,
-	vec3 playerPosition,
+	vec4 shadowClip,
 	vec2 screenPosition,
 	float texelSize,
 	int sampleIndex,
@@ -96,7 +94,6 @@ vec3 noiseVolumetricShadow(
 	#if NOISE_HAS_DIRECTIONAL_SHADOWS == 0
 	return vec3(1.0);
 	#else
-	vec4 shadowClip = lightProjection * lightModelView * vec4(playerPosition, 1.0);
 	if (shadowClip.w <= 1e-6) return vec3(1.0);
 	vec3 shadowNdc = shadowClip.xyz / shadowClip.w;
 	shadowNdc.xy = noiseWarpShadowPosition(shadowNdc.xy);
@@ -198,7 +195,10 @@ vec4 noiseIntegrateVolumetricLight2(
 	float twilight = (1.0 - smoothstep(0.02, 0.28, abs(sunHeight))) * (1.0 - daylight * 0.35);
 
 	float cosineTheta = clamp(dot(-viewDirection, viewLightDirection), -1.0, 1.0);
-	float stepLength = rayLength / float(volSteps);
+	// Adaptive step count: short indoor/cave rays need fewer steps while keeping
+	// equal or tighter world-space step spacing.
+	int effectiveSteps = clamp(int(ceil(float(volSteps) * clamp(rayLength / 72.0, 0.375, 1.0))), 6, volSteps);
+	float stepLength = rayLength / float(effectiveSteps);
 	float temporalOffset = float(frameIndex & 15) * 0.61803398875;
 	float rayJitter = fract(noiseHash(floor(screenPosition) * 0.754877666 +
 		vec2(0.137, 0.719)) + temporalOffset);
@@ -209,8 +209,12 @@ vec4 noiseIntegrateVolumetricLight2(
 	int cloudTransmissionSample = -2;
 	ivec2 shadowMapDimensions = textureSize(shadowMapAll, 0);
 	float shadowTexelSize = 1.0 / float(max(min(shadowMapDimensions.x, shadowMapDimensions.y), 1));
+	// Precompute linear shadow-clip ray instead of 4x4 matrix multiply per step.
+	mat4 shadowViewProj = lightProjection * lightModelView;
+	vec4 shadowClipOrigin = shadowViewProj * vec4(0.0, 0.0, 0.0, 1.0);
+	vec4 shadowClipStep = shadowViewProj * vec4(playerDirection, 0.0);
 
-	for (int sampleIndex = 0; sampleIndex < volSteps; ++sampleIndex) {
+	for (int sampleIndex = 0; sampleIndex < effectiveSteps; ++sampleIndex) {
 		float sampleDistance = (float(sampleIndex) + rayJitter) * stepLength;
 		vec3 playerPosition = playerDirection * sampleDistance;
 		vec3 worldPosition = playerPosition + cameraWorldPosition;
@@ -223,9 +227,10 @@ vec4 noiseIntegrateVolumetricLight2(
 		vec3 incidentColor = noiseVolumetricIncidentColor(worldPosition,
 			daylight, rainStrength, twilight, lightStrength, anisotropy);
 		float phase = noiseVolumetricPhase(cosineTheta, anisotropy);
-		vec3 shadowTransmission = noiseVolumetricShadow(shadowMapAll,
-			shadowMapOpaque, shadowColorMap, lightProjection, lightModelView,
-			playerPosition, screenPosition, shadowTexelSize, sampleIndex, frameIndex);
+		vec3 shadowTransmission = noiseVolumetricShadowClip(shadowMapAll,
+			shadowMapOpaque, shadowColorMap,
+			shadowClipOrigin + shadowClipStep * sampleDistance,
+			screenPosition, shadowTexelSize, sampleIndex, frameIndex);
 
 		if (sampleIndex - cloudTransmissionSample >= 2) {
 			cachedCloudTransmission = noiseVolumetricCloudTransmission(worldPosition,
@@ -240,16 +245,18 @@ vec4 noiseIntegrateVolumetricLight2(
 		accumulatedScattering += transmittance * scatteredFraction * sampleLighting;
 
 		#if VOXEL_VOLUMETRICS == 1 && VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
-		float voxMask = noiseVoxelGridMask(playerPosition, cameraWorldPosition);
-		if (voxMask > 0.001) {
-			vec3 voxUvw = clamp(noiseVoxelWorldToUvw(worldPosition, cameraWorldPosition),
-				vec3(0.5 / NOISE_VOXEL_SIZE_F), vec3(1.0 - 0.5 / NOISE_VOXEL_SIZE_F));
-			vec3 voxLight = max(textureLod(voxelLightTex, voxUvw, 0.0).rgb, vec3(0.0));
-			float voxScatterCoeff = (density * 12.0 + 0.008) * stepLength *
-				voxMask * float(LIGHT_SCATTERING) * float(VOXEL_LIGHT_STRENGTH);
-			vec3 voxContribution = transmittance * voxLight * voxScatterCoeff;
-			accumulatedScattering += voxContribution;
-			voxelOnlyScattering += voxContribution;
+		if (max(max(abs(playerPosition.x), abs(playerPosition.y)), abs(playerPosition.z)) < 32.0) {
+			float voxMask = noiseVoxelGridMask(playerPosition, cameraWorldPosition);
+			if (voxMask > 0.001) {
+				vec3 voxUvw = clamp(noiseVoxelWorldToUvw(worldPosition, cameraWorldPosition),
+					vec3(0.5 / NOISE_VOXEL_SIZE_F), vec3(1.0 - 0.5 / NOISE_VOXEL_SIZE_F));
+				vec3 voxLight = max(textureLod(voxelLightTex, voxUvw, 0.0).rgb, vec3(0.0));
+				float voxScatterCoeff = (density * 12.0 + 0.008) * stepLength *
+					voxMask * float(LIGHT_SCATTERING) * float(VOXEL_LIGHT_STRENGTH);
+				vec3 voxContribution = transmittance * voxLight * voxScatterCoeff;
+				accumulatedScattering += voxContribution;
+				voxelOnlyScattering += voxContribution;
+			}
 		}
 		#endif
 

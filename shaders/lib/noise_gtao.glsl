@@ -16,10 +16,9 @@ float noiseGtaoIntegrateArc(float h1, float h2, float nAngle, float sinN, float 
 
 float noiseComputeGtao(
 	sampler2D depthTex,
-	sampler2D worldNormalTex,
-	mat4 projMatrix,
 	mat4 projInv,
-	mat4 modelView,
+	vec3 viewPos,
+	vec3 viewNormal,
 	vec2 logicalUv,
 	vec2 pixelCoord,
 	vec2 fullSize,
@@ -32,21 +31,10 @@ float noiseComputeGtao(
 	vec2 pixelSize = 1.0 / fullSize;
 	vec2 minUv = pixelSize * 0.5;
 	vec2 maxUv = renderScale - pixelSize * 0.5;
-	vec2 physicalUv = clamp(logicalUv * renderScale, minUv, maxUv);
-
-	float centerDepth = textureLod(depthTex, physicalUv, 0.0).r;
-	if (centerDepth >= 0.9999) return 1.0;
-
-	vec4 normSample = textureLod(worldNormalTex, physicalUv, 0.0);
-	if (normSample.a < 0.5) return 1.0;
-
-	vec3 viewPos = noiseSsgiReconstructViewPos(projInv, logicalUv, centerDepth);
 	float linearZ = max(-viewPos.z, 0.05);
 	if (linearZ > 96.0) return 1.0;
 	float distFade = 1.0 - smoothstep(64.0, 96.0, linearZ);
 
-	vec3 worldNormal = noiseSafeNormalize(normSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
-	vec3 viewNormal = noiseSafeNormalize(mat3(modelView) * worldNormal, vec3(0.0, 1.0, 0.0));
 	vec3 viewDir = noiseSafeNormalize(-viewPos, vec3(0.0, 0.0, 1.0));
 
 	float invHalfFovTan = 1.0 / max(abs(projInv[1][1]), 1e-4);

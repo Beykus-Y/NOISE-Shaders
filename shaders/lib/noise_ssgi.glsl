@@ -48,11 +48,14 @@ vec4 noiseTraceSsgi(
 	mat4 projMatrix,
 	mat4 projInv,
 	mat4 modelView,
+	vec3 viewPos,
+	vec3 viewNormal,
 	vec2 logicalUv,
 	vec2 pixelCoord,
 	vec2 fullSize,
 	vec2 renderScale,
-	int frameIndex
+	int frameIndex,
+	bool adaptiveReduce
 ) {
 	#if SSGI == 0
 	return vec4(0.0);
@@ -60,17 +63,6 @@ vec4 noiseTraceSsgi(
 	vec2 pixelSize = 1.0 / fullSize;
 	vec2 minUv = pixelSize * 0.5;
 	vec2 maxUv = renderScale - pixelSize * 0.5;
-	vec2 physicalUv = clamp(logicalUv * renderScale, minUv, maxUv);
-
-	float centerDepth = textureLod(depthTex, physicalUv, 0.0).r;
-	if (centerDepth >= 0.9999) return vec4(0.0);
-
-	vec4 normalSample = textureLod(worldNormalTex, physicalUv, 0.0);
-	if (normalSample.a < 0.5) return vec4(0.0);
-
-	vec3 worldNormal = noiseSafeNormalize(normalSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
-	vec3 viewNormal = noiseSafeNormalize(mat3(modelView) * worldNormal, vec3(0.0, 1.0, 0.0));
-	vec3 viewPos = noiseSsgiReconstructViewPos(projInv, logicalUv, centerDepth);
 	float linearDepth = max(-viewPos.z, 0.05);
 
 	if (linearDepth > 96.0) return vec4(0.0);
@@ -80,18 +72,19 @@ vec4 noiseTraceSsgi(
 	noiseSsgiOrthonormalBasis(viewNormal, tangent, bitangent);
 
 	#if SSGI == 1
-	const int rayCount = 2;
+	const int baseRayCount = 2;
 	const int stepCount = 8;
 	const float maxRange = 14.0;
 	#elif SSGI == 2
-	const int rayCount = 3;
+	const int baseRayCount = 3;
 	const int stepCount = 10;
 	const float maxRange = 18.0;
 	#else
-	const int rayCount = 4;
+	const int baseRayCount = 4;
 	const int stepCount = 14;
 	const float maxRange = 26.0;
 	#endif
+	int rayCount = (adaptiveReduce && baseRayCount > 1) ? (baseRayCount - 1) : baseRayCount;
 
 	vec3 rayOrigin = viewPos + viewNormal * (0.045 + linearDepth * 0.0025);
 	vec4 clip0 = projMatrix * vec4(rayOrigin, 1.0);
