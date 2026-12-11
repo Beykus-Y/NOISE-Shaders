@@ -31,6 +31,11 @@ bool noiseIsVoxelLightId(int blockId) {
 	return (blockId >= 110 && blockId <= 113) || (blockId >= 140 && blockId <= 158);
 }
 
+bool noiseIsNonSolidLightId(int blockId) {
+	return blockId == 110 || blockId == 111 || blockId == 145 ||
+		blockId == 149 || (blockId >= 153 && blockId <= 157);
+}
+
 // Extensible colored light registry: returns linear RGB radiance for each ID.
 vec3 noiseVoxelLightEmission(int blockId) {
 	if (blockId == 110) return vec3(1.00, 0.56, 0.20) * 1.25; // Torch / Lantern / Fire / Campfire
@@ -60,15 +65,15 @@ vec3 noiseVoxelLightEmission(int blockId) {
 }
 
 vec3 noiseVoxelPropagateStep(
-	sampler3D geoTex,
+	usampler3D geoTex,
 	sampler3D srcLightTex,
 	ivec3 coord,
 	ivec3 shiftOffset,
 	bool applyShift
 ) {
-	vec4 geo = texelFetch(geoTex, coord, 0);
-	bool isOpaque = geo.r > 0.5;
-	int lightId = int(floor(geo.g * 255.0 + 0.5));
+	uint packed = texelFetch(geoTex, coord, 0).r;
+	bool isOpaque = (packed & 1u) != 0u;
+	int lightId = int(packed >> 8u);
 	vec3 emitted = lightId > 0 ? noiseVoxelLightEmission(lightId) : vec3(0.0);
 
 	if (isOpaque && lightId == 0) {
@@ -103,7 +108,7 @@ vec3 noiseVoxelPropagateStep(
 	vec3 avgNeighbor = openCount > 0.0 ? (sumNeighbor / openCount) : vec3(0.0);
 	// Blend max-channel reach with isotropic neighbor average to avoid Manhattan
 	// diamond artifacts while preserving crisp falloff around corners.
-	vec3 propagated = mix(maxNeighbor, avgNeighbor, 0.25) * 0.875;
+	vec3 propagated = mix(maxNeighbor, avgNeighbor, 0.25) * 0.895;
 	return max(propagated, emitted);
 }
 

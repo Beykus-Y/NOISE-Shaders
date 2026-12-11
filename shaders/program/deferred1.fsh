@@ -11,7 +11,7 @@ uniform sampler2D colortex4;
 uniform sampler2D noise_cloud_sampler;
 uniform sampler2D noise_ssgi_history_sampler;
 uniform sampler2D noise_vol_history_sampler;
-uniform sampler3D noise_voxel_geo_sampler;
+uniform usampler3D noise_voxel_geo_sampler;
 uniform sampler3D noise_voxel_light_b_sampler;
 #endif
 
@@ -328,13 +328,6 @@ void main() {
 		vec3 voxelUvw = clamp(noiseVoxelWorldToUvw(sampleWorldPos, cameraPosition),
 			vec3(0.5 / NOISE_VOXEL_SIZE_F), vec3(1.0 - 0.5 / NOISE_VOXEL_SIZE_F));
 		voxelLight = max(textureLod(noise_voxel_light_b_sampler, voxelUvw, 0.0).rgb, vec3(0.0));
-		// Fallback for off-screen / shadow-culled underground blocks where
-		// Minecraft's block light (colortex3.b) is present but the 3D voxel
-		// source around a corner was culled from the shadow pass.
-		float voxelLuma = dot(voxelLight, NOISE_LUMA);
-		float expectedBlockLight = surfaceBlockLight * surfaceBlockLight * 0.75;
-		float missingBlockLight = max(expectedBlockLight - voxelLuma, 0.0);
-		voxelLight += vec3(1.00, 0.54, 0.20) * missingBlockLight * 0.72;
 
 		vec3 voxAlbedo = texture(colortex2, texcoord).rgb;
 		float voxAo = 1.0;
@@ -392,7 +385,8 @@ void main() {
 	vec3 srcUvw = clamp(noiseVoxelWorldToUvw(playerPosition + cameraPosition - dbgWorldN7 * 0.25, cameraPosition),
 		vec3(0.0), vec3(0.9999));
 	ivec3 srcCoord = clamp(ivec3(floor(srcUvw * NOISE_VOXEL_SIZE_F)), ivec3(0), ivec3(NOISE_VOXEL_SIZE - 1));
-	int srcId = int(floor(texelFetch(noise_voxel_geo_sampler, srcCoord, 0).g * 255.0 + 0.5));
+	uint srcPacked = texelFetch(noise_voxel_geo_sampler, srcCoord, 0).r;
+	int srcId = int(srcPacked >> 8u);
 	color.rgb = srcId > 0 ? noiseVoxelLightEmission(srcId) : vec3(0.0);
 	#else
 	color.rgb = vec3(0.0);
@@ -406,7 +400,8 @@ void main() {
 	vec3 occUvw = clamp(noiseVoxelWorldToUvw(playerPosition + cameraPosition - dbgWorldN8 * 0.25, cameraPosition),
 		vec3(0.0), vec3(0.9999));
 	ivec3 occCoord = clamp(ivec3(floor(occUvw * NOISE_VOXEL_SIZE_F)), ivec3(0), ivec3(NOISE_VOXEL_SIZE - 1));
-	float occVal = texelFetch(noise_voxel_geo_sampler, occCoord, 0).r;
+	uint occPacked = texelFetch(noise_voxel_geo_sampler, occCoord, 0).r;
+	float occVal = float(occPacked & 1u);
 	color.rgb = vec3(occVal);
 	#else
 	color.rgb = vec3(0.0);
@@ -538,6 +533,10 @@ void main() {
 	float dbgFogDensity = noiseVolumetricDensity(playerPosition + cameraPosition,
 		daylight, rainStrength, frameTimeCounter);
 	color.rgb = vec3(clamp(dbgFogDensity * 220.0, 0.0, 1.0));
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 14
+	color.rgb = vec3(surfaceBlockLight);
 	opaqueScene = noiseOpaqueExposureSource(color.rgb);
 	return;
 	#endif

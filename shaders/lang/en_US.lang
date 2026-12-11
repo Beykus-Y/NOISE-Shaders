@@ -168,6 +168,7 @@ value.DEBUG_VIEW.10=Volumetric scattering only
 value.DEBUG_VIEW.11=Voxel volumetric only
 value.DEBUG_VIEW.12=Volumetric transmittance
 value.DEBUG_VIEW.13=Atmospheric fog density
+value.DEBUG_VIEW.14=Vanilla block light
 option.BLOOM=Bloom
 option.BLOOM.comment=Adds a soft glow around bright light sources.
 value.BLOOM.0=Off

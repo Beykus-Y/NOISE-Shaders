@@ -8,7 +8,7 @@ const ivec3 workGroups = ivec3(1, 1, 1);
 #endif
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 
-uniform sampler3D noise_voxel_geo_sampler;
+uniform usampler3D noise_voxel_geo_sampler;
 uniform sampler3D noise_voxel_light_a_sampler;
 
 layout(rgba16f) writeonly uniform image3D noise_voxel_light_b;

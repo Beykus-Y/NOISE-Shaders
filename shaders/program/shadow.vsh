@@ -5,6 +5,7 @@ out vec4 glcolor;
 uniform mat4 shadowModelViewInverse;
 uniform vec3 cameraPosition;
 uniform float frameTimeCounter;
+uniform int renderStage;
 
 in vec2 mc_Entity;
 in vec4 at_midBlock;
@@ -14,23 +15,30 @@ in vec4 at_midBlock;
 #include "/lib/noise_voxel_lights.glsl"
 
 #if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
-layout(rgba8) writeonly uniform image3D noise_voxel_geo_img;
+layout(r32ui) uniform uimage3D noise_voxel_geo_img;
 #endif
 
 void main() {
 	vec4 vertex = gl_Vertex;
 	#if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
-	vec3 voxPlayerPos = (shadowModelViewInverse * gl_ModelViewMatrix * vertex).xyz;
-	vec3 voxWorldPos = voxPlayerPos + cameraPosition;
-	ivec3 blockCoord = ivec3(floor(voxWorldPos + at_midBlock.xyz / 64.0));
-	ivec3 voxelCoord = blockCoord - noiseVoxelOrigin(cameraPosition);
-	if (all(greaterThanEqual(voxelCoord, ivec3(0))) &&
-		all(lessThan(voxelCoord, ivec3(NOISE_VOXEL_SIZE)))) {
-		int voxBlockId = int(floor(mc_Entity.x + 0.5));
-		bool isNonSolid = (voxBlockId >= 100 && voxBlockId <= 104);
-		float opacity = isNonSolid ? 0.0 : 1.0;
-		float lightIdNorm = noiseIsVoxelLightId(voxBlockId) ? float(voxBlockId) / 255.0 : 0.0;
-		imageStore(noise_voxel_geo_img, voxelCoord, vec4(opacity, lightIdNorm, 0.0, 1.0));
+	bool isTerrainStage = (renderStage != MC_RENDER_STAGE_ENTITIES &&
+		renderStage != MC_RENDER_STAGE_BLOCK_ENTITIES &&
+		renderStage != MC_RENDER_STAGE_HAND_SOLID &&
+		renderStage != MC_RENDER_STAGE_HAND_TRANSLUCENT);
+	if (isTerrainStage && dot(abs(at_midBlock.xyz), vec3(1.0)) > 0.001) {
+		vec3 voxPlayerPos = (shadowModelViewInverse * gl_ModelViewMatrix * vertex).xyz;
+		vec3 voxWorldPos = voxPlayerPos + cameraPosition;
+		ivec3 blockCoord = ivec3(floor(voxWorldPos + at_midBlock.xyz / 64.0));
+		ivec3 voxelCoord = blockCoord - noiseVoxelOrigin(cameraPosition);
+		if (all(greaterThanEqual(voxelCoord, ivec3(0))) &&
+			all(lessThan(voxelCoord, ivec3(NOISE_VOXEL_SIZE)))) {
+			int voxBlockId = int(floor(mc_Entity.x + 0.5));
+			bool isNonSolid = (voxBlockId >= 100 && voxBlockId <= 104) ||
+				noiseIsNonSolidLightId(voxBlockId);
+			uint opacityBit = isNonSolid ? 0u : 1u;
+			uint lightBits = noiseIsVoxelLightId(voxBlockId) ? (uint(voxBlockId) << 8u) : 0u;
+			imageAtomicMax(noise_voxel_geo_img, voxelCoord, lightBits | opacityBit);
+		}
 	}
 	#endif
 

@@ -177,6 +177,7 @@ value.DEBUG_VIEW.10=Только объёмное рассеивание
 value.DEBUG_VIEW.11=Только воксельное рассеивание
 value.DEBUG_VIEW.12=Прозрачность (Transmittance)
 value.DEBUG_VIEW.13=Плотность атмосферного тумана
+value.DEBUG_VIEW.14=Ванильный блочный свет
 option.BLOOM=Свечение
 option.BLOOM.comment=Мягкое свечение ярких источников света.
 value.BLOOM.0=Выкл.
