@@ -49,6 +49,14 @@ vec3 projectAndDivide(mat4 projectionMatrix, vec3 position) {
 	return homogenousPosition.xyz / homogenousPosition.w;
 }
 
+float noiseFastLinearDepth(float depth) {
+	float zNdc = depth * 2.0 - 1.0;
+	float viewZ = gbufferProjectionInverse[2].z * zNdc + gbufferProjectionInverse[3].z;
+	float viewW = gbufferProjectionInverse[2].w * zNdc + gbufferProjectionInverse[3].w;
+	float safeW = abs(viewW) > 1e-6 ? viewW : (viewW < 0.0 ? -1e-6 : 1e-6);
+	return abs(viewZ / safeW);
+}
+
 vec4 noiseOpaqueExposureSource(vec3 hdrColor) {
 	float luminance = clamp(dot(max(hdrColor, vec3(0.0)), NOISE_LUMA),
 		0.00390625, 5.65685425);
@@ -173,22 +181,43 @@ void main() {
 	#endif
 
 	#if AO == 1
-	// Depth-only GTAO approximation: it anchors grass, walls, and terrain
-	// steps without needing a separate normal buffer.
-	vec2 pixel = 1.0 / vec2(viewWidth, viewHeight);
+	// Distance-aware linear-depth screen-space AO: scales sampling radius in
+	// world space, prevents self-occlusion on flat slopes, and clamps taps to
+	// the active render viewport.
+	vec2 viewSize = vec2(viewWidth, viewHeight);
+	vec2 pixel = 1.0 / viewSize;
+	vec2 renderScale = noiseRenderScale2(viewSize);
+	float centerLinearDepth = max(-viewPosition.z, 0.05);
+	float invHalfFovTan = 1.0 / max(abs(gbufferProjectionInverse[1][1]), 1e-4);
+	float radiusY = clamp(0.85 * invHalfFovTan * 0.5 / centerLinearDepth,
+		2.0 * pixel.y, 14.0 * pixel.y);
+	vec2 aoRadius = vec2(radiusY * viewHeight / viewWidth, radiusY) * renderScale;
+	float aoAngle = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy),
+		vec2(0.06711056, 0.00583715)))) * 6.28318530718;
+	vec2 aoAxis = vec2(cos(aoAngle), sin(aoAngle));
+	vec2 aoPerp = vec2(-aoAxis.y, aoAxis.x);
+	vec2 aoDirs[4] = vec2[4](aoAxis, -aoAxis, aoPerp, -aoPerp);
+	float aoBias = 0.04 + centerLinearDepth * 0.004;
 	float occlusion = 0.0;
 	for (int i = 0; i < 4; ++i) {
-		vec2 direction = vec2((i == 0 || i == 3) ? 1.0 : -1.0, (i < 2) ? 1.0 : -1.0);
-		float sampleDepth = texture(depthtex1, texcoord + direction * pixel * 2.0).r;
-		occlusion += smoothstep(0.0002, 0.006, depth - sampleDepth);
+		vec2 tapUv = clamp(texcoord + aoDirs[i] * aoRadius,
+			pixel * 0.5, renderScale - pixel * 0.5);
+		float sampleDepth = texture(depthtex1, tapUv).r;
+		if (sampleDepth < 0.9999) {
+			float sampleLinearDepth = noiseFastLinearDepth(sampleDepth);
+			float depthDelta = centerLinearDepth - sampleLinearDepth;
+			float rangeCheck = 1.0 - smoothstep(0.75, 1.65, abs(depthDelta));
+			occlusion += smoothstep(aoBias, aoBias + 0.65, depthDelta) * rangeCheck;
+		}
 	}
-	occlusion *= 0.25;
+	float aoDistanceFade = 1.0 - smoothstep(64.0, 96.0, centerLinearDepth);
+	occlusion = clamp(occlusion * 0.30 * aoDistanceFade, 0.0, 1.0);
 	#ifdef NETHER
-	color.rgb *= 1.0 - occlusion * 0.30;
+	color.rgb *= 1.0 - occlusion * 0.32;
 	#elif defined(END)
-	color.rgb *= 1.0 - occlusion * 0.24;
+	color.rgb *= 1.0 - occlusion * 0.26;
 	#else
-	color.rgb *= 1.0 - occlusion * mix(0.20, 0.38, daylight);
+	color.rgb *= 1.0 - occlusion * mix(0.22, 0.40, daylight);
 	#endif
 	#endif
 

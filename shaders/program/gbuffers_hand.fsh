@@ -37,13 +37,13 @@ int noiseRenderedHeldItemId() {
 
 void main() {
 	color = texture(gtexture, texcoord) * glcolor;
+	if (color.a < alphaTestRef) {
+		discard;
+	}
 	vec3 itemAlbedo = color.rgb;
 	vec3 lightmapColor = texture(lightmap, lmcoord).rgb;
 	float localLight = noiseLocalLight(lmcoord);
 	color.rgb = noiseApplyLightmap(color.rgb, lightmapColor, localLight);
-	if (color.a < alphaTestRef) {
-		discard;
-	}
 
 	float daylight = noiseDaylight(sunPosition, gbufferModelView);
 	float nightFactor = noiseNight(daylight);

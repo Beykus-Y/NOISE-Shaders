@@ -41,15 +41,15 @@ layout(location = 1) out vec4 temporalShadowData;
 
 void main() {
 	color = texture(gtexture, texcoord) * glcolor;
+	if (color.a < alphaTestRef) {
+		discard;
+	}
 	temporalShadowData = vec4(0.0, lmcoord.y, lmcoord.x, 1.0);
 	vec3 lightmapColor = texture(lightmap, lmcoord).rgb;
 	float localLight = noiseLocalLight(lmcoord);
 	vec3 heldLighting = noiseHeldLighting(playerPosition, relativeEyePosition,
 		heldBlockLightValue, heldItemId, heldBlockLightValue2, heldItemId2);
 	color.rgb = noiseApplyLightmap(color.rgb, lightmapColor, localLight, heldLighting);
-	if (color.a < alphaTestRef) {
-		discard;
-	}
 
 	float daylight = noiseDaylight(sunPosition, gbufferModelView);
 	float nightFactor = noiseNight(daylight);

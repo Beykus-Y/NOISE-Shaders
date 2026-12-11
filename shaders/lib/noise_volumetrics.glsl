@@ -95,6 +95,7 @@ vec3 noiseVolumetricShadow(
 	mat4 lightModelView,
 	vec3 playerPosition,
 	vec2 screenPosition,
+	float texelSize,
 	int sampleIndex
 ) {
 	#if NOISE_HAS_DIRECTIONAL_SHADOWS == 0
@@ -113,8 +114,6 @@ vec3 noiseVolumetricShadow(
 		return vec3(1.0);
 	}
 
-	ivec2 mapDimensions = textureSize(shadowMapAll, 0);
-	float texelSize = 1.0 / float(max(min(mapDimensions.x, mapDimensions.y), 1));
 	// Keep the stochastic PCF phase fixed in screen space. Cycling it every
 	// frame looked clean while stationary but boiled as soon as reprojection
 	// lost confidence during camera movement.
@@ -197,6 +196,8 @@ vec3 noiseIntegrateVolumetricLight(
 	float transmittance = 1.0;
 	float cachedCloudTransmission = 1.0;
 	int cloudTransmissionSample = -2;
+	ivec2 shadowMapDimensions = textureSize(shadowMapAll, 0);
+	float shadowTexelSize = 1.0 / float(max(min(shadowMapDimensions.x, shadowMapDimensions.y), 1));
 
 	for (int sampleIndex = 0; sampleIndex < NOISE_VOLUMETRIC_STEPS;
 		++sampleIndex) {
@@ -214,7 +215,7 @@ vec3 noiseIntegrateVolumetricLight(
 		float phase = noiseVolumetricPhase(cosineTheta, anisotropy);
 		vec3 shadowTransmission = noiseVolumetricShadow(shadowMapAll,
 			shadowMapOpaque, shadowColorMap, lightProjection, lightModelView,
-			playerPosition, screenPosition, sampleIndex);
+			playerPosition, screenPosition, shadowTexelSize, sampleIndex);
 		// Cloud shadow coverage varies much more slowly than the 32-step aerial
 		// integration. Refresh it every second occupied step; after an empty gap,
 		// refresh immediately so a newly entered fog bank never inherits stale data.

@@ -49,6 +49,9 @@ layout(location = 1) out vec4 temporalShadowData;
 
 void main() {
 	color = texture(gtexture, texcoord) * glcolor;
+	if (color.a < alphaTestRef) {
+		discard;
+	}
 	vec3 terrainAlbedo = color.rgb;
 	temporalShadowData = vec4(0.0, lmcoord.y, lmcoord.x, 1.0);
 	vec3 lightmapColor = texture(lightmap, lmcoord).rgb;
@@ -63,9 +66,6 @@ void main() {
 		heldBlockLightValue, heldItemId, heldBlockLightValue2, heldItemId2);
 	color.rgb = noiseApplyLightmap(color.rgb, lightmapColor, localLight, heldLighting);
 	color.rgb *= 1.0 + lightFlicker * 0.035 * localLight;
-	if (color.a < alphaTestRef) {
-		discard;
-	}
 
 	// Sun and moon both provide a view-space light direction. This restores
 	// readable block faces while allowing Minecraft's lightmap to remain the

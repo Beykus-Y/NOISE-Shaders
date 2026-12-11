@@ -331,8 +331,9 @@ void main() {
 	vec3 flatNormal = normal;
 	normal = waterNormal(normal);
 	float rainRing = 0.0;
+	float rippleDistanceFade = 1.0 - smoothstep(18.0, 28.0, length(viewPosition));
 	float rippleVisibility = rainStrength * skyVisibility * topWaterSurface
-		* (cameraUnderwater ? 0.0 : 1.0);
+		* rippleDistanceFade * (cameraUnderwater ? 0.0 : 1.0);
 	if (rippleVisibility > 0.001) {
 		vec2 rippleSlope = rainRippleSlope(worldPosition.xz, rainStrength, rainRing);
 		vec3 rippleWorldNormal = normalize(mat3(gbufferModelViewInverse) * normal
