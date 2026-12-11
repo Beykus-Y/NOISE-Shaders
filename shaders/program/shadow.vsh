@@ -1,8 +1,4 @@
 
-#if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
-#extension GL_ARB_shader_image_load_store : enable
-#endif
-
 out vec2 texcoord;
 out vec4 glcolor;
 
