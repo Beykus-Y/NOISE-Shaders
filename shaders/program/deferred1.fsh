@@ -10,6 +10,7 @@ uniform sampler2D colortex4;
 #if defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 uniform sampler2D noise_cloud_sampler;
 uniform sampler2D noise_ssgi_history_sampler;
+uniform sampler2D noise_vol_history_sampler;
 uniform sampler3D noise_voxel_geo_sampler;
 uniform sampler3D noise_voxel_light_b_sampler;
 #endif
@@ -42,7 +43,7 @@ in vec2 texcoord;
 #include "/lib/dimensions/noise_end.glsl"
 #include "/lib/noise_render_scale.glsl"
 #include "/lib/noise_voxel_lights.glsl"
-#if VOLUMETRICS == 2
+#if VOLUMETRICS >= 2 || DEBUG_VIEW == 13
 #include "/lib/noise_volumetrics.glsl"
 #endif
 
@@ -106,13 +107,39 @@ float mistPattern(vec2 worldPosition) {
 	return 0.78 + broadWave * 0.14 + fineWave * 0.08;
 }
 
-#if VOLUMETRICS == 2
-vec3 renderUltraVolumetrics(vec3 viewRayEnd, float daylight, float destinationLocalLight) {
-	return noiseIntegrateVolumetricLight(viewRayEnd, cameraPosition,
-		gbufferModelViewInverse, shadowtex0, shadowtex1, shadowcolor0,
-		shadowProjection, shadowModelView, sunPosition, shadowLightPosition,
-		far, daylight, rainStrength, frameTimeCounter, destinationLocalLight,
-		gl_FragCoord.xy);
+#if VOLUMETRICS >= 2 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+vec4 noiseSampleVolumetrics2(vec2 logicalUv, float centerZ, bool isSky) {
+	ivec2 volSize = textureSize(noise_vol_history_sampler, 0);
+	vec2 volTexel = 1.0 / vec2(volSize);
+	vec2 fullSize = vec2(viewWidth, viewHeight);
+	vec2 renderScale = noiseRenderScale2(fullSize);
+	vec2 pixelSize = 1.0 / fullSize;
+	vec2 minPhys = pixelSize * 0.5;
+	vec2 maxPhys = renderScale - pixelSize * 0.5;
+
+	vec2 offsets[5] = vec2[5](
+		vec2(0.0, 0.0),
+		vec2(-volTexel.x, 0.0), vec2(volTexel.x, 0.0),
+		vec2(0.0, -volTexel.y), vec2(0.0, volTexel.y)
+	);
+	vec4 accum = vec4(0.0);
+	float weightSum = 0.0;
+	for (int i = 0; i < 5; ++i) {
+		vec2 tapLogUv = clamp(logicalUv + offsets[i],
+			volTexel * 0.5, vec2(1.0) - volTexel * 0.5);
+		vec2 tapPhysUv = clamp(tapLogUv * renderScale, minPhys, maxPhys);
+		float tapDepth = textureLod(depthtex1, tapPhysUv, 0.0).r;
+		bool tapSky = tapDepth >= 0.9999;
+		if (tapSky != isSky) continue;
+		float tapZ = tapSky ? 1000.0 : noiseFastLinearDepth(tapDepth);
+		float depthRel = isSky ? 0.0 : abs(centerZ - tapZ) / max(centerZ * 0.10, 0.25);
+		float w = (i == 0 ? 1.0 : 0.7) * exp(-depthRel * depthRel);
+		accum += textureLod(noise_vol_history_sampler, tapLogUv, 0.0) * w;
+		weightSum += w;
+	}
+	return weightSum > 1e-4
+		? (accum / weightSum)
+		: textureLod(noise_vol_history_sampler, clamp(logicalUv, volTexel * 0.5, vec2(1.0) - volTexel * 0.5), 0.0);
 }
 #endif
 
@@ -125,7 +152,13 @@ void main() {
 	float depth = texture(depthtex1, texcoord).r;
 	if (depth >= 1.0) {
 		#if DEBUG_VIEW > 0
-		color.rgb = DEBUG_VIEW == 2 ? texture(colortex1, texcoord).rgb : vec3(0.0);
+		#if (DEBUG_VIEW == 10 || DEBUG_VIEW == 11 || DEBUG_VIEW == 12) && VOLUMETRICS >= 2 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+		vec4 dbgVolSky = noiseSampleVolumetrics2(logicalTexcoord, 1000.0, true);
+		color.rgb = (DEBUG_VIEW == 12) ? vec3(dbgVolSky.a) : dbgVolSky.rgb;
+		#else
+		color.rgb = DEBUG_VIEW == 2 ? texture(colortex1, texcoord).rgb :
+			(DEBUG_VIEW == 12 ? vec3(1.0) : vec3(0.0));
+		#endif
 		opaqueScene = noiseOpaqueExposureSource(color.rgb);
 		return;
 		#endif
@@ -135,16 +168,14 @@ void main() {
 		vec3 skyViewDirection = normalize(skyViewPosition);
 		vec3 skyWorldDirection = normalize(mat3(gbufferModelViewInverse) * skyViewDirection);
 		color.rgb = noiseEndSkyColor(skyWorldDirection, fogColor, frameTimeCounter);
-		#if VOLUMETRICS == 2
-		color.rgb += renderUltraVolumetrics(skyViewPosition, 0.0, 0.0);
+		#if VOLUMETRICS >= 2 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+		color.rgb += noiseSampleVolumetrics2(logicalTexcoord, 1000.0, true).rgb;
 		#endif
 		opaqueScene = noiseOpaqueExposureSource(color.rgb);
 		return;
 		#elif defined(NETHER)
-		#if VOLUMETRICS == 2
-		vec3 skyViewPosition = projectAndDivide(gbufferProjectionInverse,
-			vec3(logicalTexcoord, 1.0) * 2.0 - 1.0);
-		color.rgb += renderUltraVolumetrics(skyViewPosition, 0.0, 0.0);
+		#if VOLUMETRICS >= 2 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+		color.rgb += noiseSampleVolumetrics2(logicalTexcoord, 1000.0, true).rgb;
 		#endif
 		opaqueScene = noiseOpaqueExposureSource(color.rgb);
 		return;
@@ -163,10 +194,8 @@ void main() {
 		#endif
 		color.rgb = mix(color.rgb, cloudLayer.rgb, cloudLayer.a);
 		#endif
-		#if VOLUMETRICS == 2
-		vec3 skyViewPosition = projectAndDivide(gbufferProjectionInverse,
-			vec3(logicalTexcoord, 1.0) * 2.0 - 1.0);
-		color.rgb += renderUltraVolumetrics(skyViewPosition, skyDaylight, 0.0);
+		#if VOLUMETRICS >= 2 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+		color.rgb += noiseSampleVolumetrics2(logicalTexcoord, 1000.0, true).rgb;
 		#endif
 		opaqueScene = noiseOpaqueExposureSource(color.rgb);
 		return;
@@ -479,15 +508,30 @@ void main() {
 	#endif
 	#endif
 
-	#if VOLUMETRICS == 2
-	vec3 integratedVolumetrics = renderUltraVolumetrics(viewPosition, daylight, surfaceBlockLight);
-	#if !defined NETHER && !defined END
-	// Endpoint skylight is a conservative cave gate. The open-sky path above is
-	// untouched, while closed surfaces no longer receive aerial sun scattering.
-	integratedVolumetrics *= 0.015 + 0.985
-		* caveSkyVisibility * caveSkyVisibility;
+	vec4 vol2Sample = vec4(0.0, 0.0, 0.0, 1.0);
+	#if VOLUMETRICS >= 2 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	vol2Sample = noiseSampleVolumetrics2(logicalTexcoord, max(-viewPosition.z, 0.05), false);
+	color.rgb += vol2Sample.rgb;
 	#endif
-	color.rgb += integratedVolumetrics;
+
+	#if DEBUG_VIEW == 10
+	color.rgb = vol2Sample.rgb;
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 11
+	color.rgb = vol2Sample.rgb;
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 12
+	color.rgb = vec3(vol2Sample.a);
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 13
+	float dbgFogDensity = noiseVolumetricDensity(playerPosition + cameraPosition,
+		daylight, rainStrength, frameTimeCounter);
+	color.rgb = vec3(clamp(dbgFogDensity * 220.0, 0.0, 1.0));
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
 	#endif
 
 	// Keep a read-only copy of the fully lit opaque world. Transparent water

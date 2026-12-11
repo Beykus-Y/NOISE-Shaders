@@ -7,8 +7,10 @@ uniform sampler2D colortex4;
 #include "/lib/noise_render_scale.glsl"
 #include "/lib/noise_clouds.glsl"
 #include "/lib/noise_ssgi.glsl"
+#include "/lib/dimensions/noise_nether.glsl"
+#include "/lib/noise_volumetrics.glsl"
 
-#if (CLOUD_QUALITY > 0 && CLOUD_RESOLUTION == 0 && !defined(NETHER) && !defined(END)) || SSGI > 0
+#if (CLOUD_QUALITY > 0 && CLOUD_RESOLUTION == 0 && !defined(NETHER) && !defined(END)) || SSGI > 0 || VOLUMETRICS >= 2
 const vec2 workGroupsRender = vec2(0.5, 0.5);
 #else
 // Other dimensions never sample the cloud image. Keep the program valid while
@@ -22,6 +24,13 @@ uniform sampler2D colortex1;
 uniform sampler2D depthtex1;
 uniform sampler2D noise_ssgi_history_sampler;
 uniform sampler2D noise_ssgi_depth_sampler;
+uniform sampler2D noise_vol_history_sampler;
+uniform sampler2D shadowtex0;
+uniform sampler2D shadowtex1;
+uniform sampler2D shadowcolor0;
+uniform sampler3D noise_voxel_light_b_sampler;
+uniform mat4 shadowModelView;
+uniform mat4 shadowProjection;
 uniform mat4 gbufferProjection;
 uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferModelViewInverse;
@@ -31,6 +40,8 @@ uniform mat4 gbufferPreviousModelView;
 uniform vec3 cameraPosition;
 uniform vec3 previousCameraPosition;
 uniform vec3 sunPosition;
+uniform vec3 shadowLightPosition;
+uniform float far;
 uniform float rainStrength;
 uniform float frameTimeCounter;
 uniform int frameCounter;
@@ -39,6 +50,7 @@ uniform float viewHeight;
 
 layout(rgba16f) writeonly uniform image2D noise_cloud_img;
 layout(rgba16f) writeonly uniform image2D noise_ssgi_img;
+layout(rgba16f) writeonly uniform image2D noise_vol_img;
 
 vec3 noiseCloudProjectAndDivide(mat4 projectionMatrix, vec3 position) {
 	vec4 homogeneousPosition = projectionMatrix * vec4(position, 1.0);
@@ -151,6 +163,80 @@ void main() {
 		vec3 accumulatedGi = mix(rawGi, max(historySample.rgb, vec3(0.0)), historyWeight);
 		imageStore(noise_ssgi_img, halfPixel,
 			vec4(accumulatedGi, clamp(totalSamples / 16.0, 0.0, 1.0)));
+	}
+	#endif
+
+	#if VOLUMETRICS >= 2
+	ivec2 volSize = imageSize(noise_vol_img);
+	if (all(lessThan(halfPixel, volSize))) {
+		vec2 volRenderScale = noiseRenderScale2(fullSize);
+		vec2 volFullPixelSize = 1.0 / fullSize;
+		vec2 volLogicalUv = (vec2(halfPixel) + 0.5) / vec2(volSize);
+		vec2 volPhysicalUv = clamp(volLogicalUv * volRenderScale,
+			volFullPixelSize * 0.5, volRenderScale - volFullPixelSize * 0.5);
+
+		float volDepth = textureLod(depthtex1, volPhysicalUv, 0.0).r;
+		bool volSky = volDepth >= 0.9999;
+		vec3 volViewPos = noiseSsgiReconstructViewPos(gbufferProjectionInverse,
+			volLogicalUv, volSky ? 1.0 : volDepth);
+		float volDaylight = noiseDaylight(sunPosition, gbufferModelView);
+
+		vec3 voxelOnlyScatter;
+		vec4 volResult = noiseIntegrateVolumetricLight2(
+			volViewPos, cameraPosition, gbufferModelViewInverse, gbufferModelView,
+			shadowtex0, shadowtex1, shadowcolor0, noise_voxel_light_b_sampler,
+			shadowProjection, shadowModelView, sunPosition, shadowLightPosition,
+			far, volDaylight, rainStrength, frameTimeCounter, frameCounter,
+			vec2(halfPixel) + 0.5, voxelOnlyScatter);
+
+		#if DEBUG_VIEW == 11
+		volResult.rgb = voxelOnlyScatter;
+		#endif
+
+		#if VOLUMETRIC_TEMPORAL == 1 && DEBUG_VIEW != 11
+		vec4 prevVolClip;
+		if (volSky) {
+			vec3 worldDir = normalize(mat3(gbufferModelViewInverse) * normalize(volViewPos));
+			vec3 prevViewDir = mat3(gbufferPreviousModelView) * worldDir;
+			prevVolClip = gbufferPreviousProjection * vec4(prevViewDir, 0.0);
+		} else {
+			vec3 absPos = (gbufferModelViewInverse * vec4(volViewPos, 1.0)).xyz + cameraPosition;
+			prevVolClip = gbufferPreviousProjection * gbufferPreviousModelView *
+				vec4(absPos - previousCameraPosition, 1.0);
+		}
+		bool validVolHist = prevVolClip.w > 1e-5 && frameCounter > 1;
+		vec3 prevVolNdc = prevVolClip.xyz / max(abs(prevVolClip.w), 1e-6);
+		vec2 volHistUv = prevVolNdc.xy * 0.5 + 0.5;
+		vec2 volHalfTexel = 0.5 / vec2(volSize);
+		validVolHist = validVolHist && all(greaterThan(volHistUv, volHalfTexel));
+		validVolHist = validVolHist && all(lessThan(volHistUv, vec2(1.0) - volHalfTexel));
+		validVolHist = validVolHist && length(cameraPosition - previousCameraPosition) < 8.0;
+		float volProjDelta = length(gbufferProjection[0] - gbufferPreviousProjection[0])
+			+ length(gbufferProjection[1] - gbufferPreviousProjection[1])
+			+ length(gbufferProjection[2] - gbufferPreviousProjection[2]);
+		validVolHist = validVolHist && volProjDelta < 1e-5;
+
+		vec2 safeVolHistUv = clamp(volHistUv, volHalfTexel, vec2(1.0) - volHalfTexel);
+		float prevVolDepth = textureLod(noise_ssgi_depth_sampler, safeVolHistUv, 0.0).r;
+		if (volSky) {
+			validVolHist = validVolHist && (prevVolDepth >= 0.9999);
+		} else {
+			float prevVolZ = noiseSsgiLinearDepth(gbufferProjectionInverse, prevVolDepth);
+			float expVolZ = noiseSsgiLinearDepth(gbufferProjectionInverse, prevVolNdc.z * 0.5 + 0.5);
+			validVolHist = validVolHist && prevVolDepth < 0.9999 &&
+				abs(prevVolZ - expVolZ) < (0.25 + expVolZ * 0.08);
+		}
+
+		if (validVolHist) {
+			float volMotion = length(volHistUv - volLogicalUv);
+			float volMotionConf = 1.0 - smoothstep(0.005, 0.08, volMotion);
+			float histWeight = 0.78 * volMotionConf;
+			vec4 prevVol = textureLod(noise_vol_history_sampler, safeVolHistUv, 0.0);
+			volResult = mix(volResult, max(prevVol, vec4(0.0)), histWeight);
+		}
+		#endif
+
+		imageStore(noise_vol_img, halfPixel, volResult);
 	}
 	#endif
 }

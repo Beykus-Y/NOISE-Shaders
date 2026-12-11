@@ -1,5 +1,16 @@
 # NOISE Shaders — Changelog
 
+## 0.3.0-dev (Milestone 3: NOISE Volumetrics 2.0) — 2026-12-11
+
+### Объёмное освещение и туман нового поколения
+- Реализован полуразмерный (`0.5 × 0.5`) гибридный пайплайн **Volumetrics 2.0** (`deferred.csh` → `deferred1.csh` → `deferred1.fsh`) без гонок и с пространственным шумоподавлением *до* композитинга:
+  - **Voxel Volumetric Lighting:** интеграция существующей 64³ воксельной сетки (`noise_voxel_light_b_sampler`) в raymarching объёмного света — факелы, Soul Lantern, Redstone Torch, лава и Froglight создают цветное объёмное свечение в воздухе/тумане с учётом стен и источников вне экрана.
+  - **Sunlight & Moonlight Volumetrics:** двухлепестковая фазовая функция Хеньи–Гринштейна, Beer–Lambert transmittance, ранний выход (`transmittance < 0.02`), сумеречный оттенок, цветные тени от витражей (`shadowcolor0`) и облачное затенение (`VOLUMETRICS >= 3`).
+  - **Atmospheric & Local Fog:** высотный туман, низинная дымка, пещерный туман (`CAVE_FOG`), отдельные модели для Overworld, Nether и End.
+  - **Temporal & Spatial Reconstruction:** пространственно-временной jitter, репроекция истории с проверкой disocclusion по `noise_ssgi_depth_sampler`, 8-соседний depth-aware bilateral фильтр (`deferred1.csh`) и 5-tap depth-aware upsample (`deferred1.fsh`).
+- Добавлен экран настроек **«Объёмный свет и туман»** (`VOLUMETRICS_MENU`): `VOLUMETRICS` (`Off`, `Analytical (Legacy)`, `Volumetric 2.0 — Balanced/High/Ultra`), `VOXEL_VOLUMETRICS`, `VOLUMETRIC_TEMPORAL`, `FOG_DENSITY`, `LIGHT_SCATTERING`, `VOLUMETRIC_ANISOTROPY`, `CAVE_FOG`.
+- Расширен `DEBUG_VIEW` режимами `10` (Только объёмное рассеивание), `11` (Только воксельное рассеивание), `12` (Transmittance), `13` (Плотность атмосферного тумана).
+
 ## 0.3.0-dev (Milestone 2: NOISE Voxel Lighting 1.0) — 2026-12-11
 
 ### Пространственное цветное освещение (LPV 64³)
