@@ -664,26 +664,6 @@ void main() {
 	color.rgb += vol2Sample.rgb;
 	#endif
 
-	#if HAND_LIGHT > 0
-	vec4 handNormSample = texture(colortex1, texcoord);
-	vec3 handWorldNormal = handNormSample.a > 0.5
-		? noiseSafeNormalize(handNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0))
-		: vec3(0.0, 1.0, 0.0);
-	vec3 handAlbedo = texture(colortex2, texcoord).rgb;
-	vec2 handFullSize = vec2(viewWidth, viewHeight);
-	vec2 handRenderScale = noiseRenderScale2(handFullSize);
-	vec3 handLight2 = noiseEvaluateHandLighting2(
-		playerPosition, handWorldNormal, viewPosition, relativeEyePosition,
-		gbufferModelView, gbufferModelViewInverse, gbufferProjection, gbufferProjectionInverse,
-		depthtex1, handFullSize, handRenderScale,
-		heldBlockLightValue, heldItemId, heldBlockLightValue2, heldItemId2);
-	float handAo = 1.0;
-	#if AO >= 1
-	handAo = 1.0 - occlusion * 0.25;
-	#endif
-	color.rgb += handLight2 * handAlbedo * handAo;
-	#endif
-
 	#if DEBUG_VIEW == 10
 	color.rgb = vol2Sample.rgb;
 	opaqueScene = noiseOpaqueExposureSource(color.rgb);
