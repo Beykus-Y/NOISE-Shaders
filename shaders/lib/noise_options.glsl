@@ -14,6 +14,7 @@
 #define AO 1 // [0 1]
 #define SSGI 2 // [0 1 2 3]
 #define SSGI_STRENGTH 1.00 // [0.50 0.75 1.00 1.25 1.50]
+#define DEBUG_VIEW 0 // [0 1 2 3 4 5]
 #define WAVES 1 // [0 1]
 #define WIND 1 // [0 1]
 #define VIGNETTE 0 // [0 1]

@@ -39,6 +39,10 @@ layout(location = 0) out vec4 color;
 
 void main() {
 	vec4 scene = texture(colortex0, texcoord);
+	#if DEBUG_VIEW > 0
+	color = vec4(clamp(scene.rgb, 0.0, 1.0), sceneExposure);
+	return;
+	#endif
 	vec3 finalColor = scene.rgb;
 	float daylight = noiseDaylight(sunPosition, gbufferModelView);
 	float nightFactor = noiseNight(daylight);

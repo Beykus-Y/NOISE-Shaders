@@ -1,6 +1,6 @@
 #version 330 compatibility
 
-#define OVERWORLD
+#define END
 #include "/lib/noise_dimension.glsl"
 
-#include "/program/deferred.fsh"
+#include "/program/deferred1.fsh"

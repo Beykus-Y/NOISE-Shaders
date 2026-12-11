@@ -106,9 +106,14 @@ void main() {
 			return;
 		}
 
-		vec3 rawGi = noiseTraceSsgi(colortex0, colortex1, depthtex1,
+		vec4 ssgiTrace = noiseTraceSsgi(colortex0, colortex1, depthtex1,
 			gbufferProjection, gbufferProjectionInverse, gbufferModelView,
 			logicalUv, vec2(halfPixel) + 0.5, fullSize, renderScale, frameCounter);
+		#if DEBUG_VIEW == 4
+		vec3 rawGi = vec3(ssgiTrace.a);
+		#else
+		vec3 rawGi = ssgiTrace.rgb;
+		#endif
 
 		// Temporal reprojection for half-resolution SSGI.
 		vec3 viewPos = noiseSsgiReconstructViewPos(gbufferProjectionInverse, logicalUv, centerDepth);

@@ -9,7 +9,7 @@ uniform sampler2D colortex4;
 #define noiseCloudHeightMap colortex4
 #if defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 uniform sampler2D noise_cloud_sampler;
-uniform sampler2D noise_ssgi_sampler;
+uniform sampler2D noise_ssgi_history_sampler;
 #endif
 
 uniform mat4 gbufferProjectionInverse;
@@ -121,6 +121,11 @@ void main() {
 	// fogs the solid world without applying the ground fog to water twice.
 	float depth = texture(depthtex1, texcoord).r;
 	if (depth >= 1.0) {
+		#if DEBUG_VIEW > 0
+		color.rgb = DEBUG_VIEW == 2 ? texture(colortex1, texcoord).rgb : vec3(0.0);
+		opaqueScene = noiseOpaqueExposureSource(color.rgb);
+		return;
+		#endif
 		#ifdef END
 		vec3 skyViewPosition = projectAndDivide(gbufferProjectionInverse,
 			vec3(logicalTexcoord, 1.0) * 2.0 - 1.0);
@@ -225,13 +230,16 @@ void main() {
 	#endif
 
 	#if SSGI > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
-	// Bilateral depth-aware & normal-aware upsample of half-resolution SSGI.
+	// Bilateral depth-aware & normal-aware upsample of spatially & temporally
+	// denoised half-resolution SSGI (written by deferred1.csh).
 	vec4 centerNormSample = texture(colortex1, texcoord);
+	vec3 surfaceAlbedo = texture(colortex2, texcoord).rgb;
+	vec3 indirectRadiance = vec3(0.0);
+	float ssgiConfidence = 0.0;
 	if (centerNormSample.a > 0.5) {
 		vec3 centerWorldNormal = noiseSafeNormalize(centerNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
-		vec3 surfaceAlbedo = texture(colortex2, texcoord).rgb;
 		float centerZ = max(-viewPosition.z, 0.05);
-		ivec2 ssgiSize = textureSize(noise_ssgi_sampler, 0);
+		ivec2 ssgiSize = textureSize(noise_ssgi_history_sampler, 0);
 		vec2 ssgiTexel = 1.0 / vec2(ssgiSize);
 		vec2 ssgiFullSize = vec2(viewWidth, viewHeight);
 		vec2 ssgiRenderScale = noiseRenderScale2(ssgiFullSize);
@@ -260,20 +268,54 @@ void main() {
 			float depthRel = abs(centerZ - tapZ) / max(centerZ * 0.08, 0.10);
 			float depthW = exp(-depthRel * depthRel);
 			float w = (i == 0 ? 1.0 : 0.7) * normW * depthW;
-			ssgiAccum += textureLod(noise_ssgi_sampler, tapLogUv, 0.0).rgb * w;
+			vec4 tapSsgi = textureLod(noise_ssgi_history_sampler, tapLogUv, 0.0);
+			ssgiAccum += tapSsgi.rgb * w;
+			if (i == 0) ssgiConfidence = clamp(tapSsgi.a * 16.0 / 12.0, 0.0, 1.0);
 			ssgiWeightSum += w;
 		}
-		vec3 indirectRadiance = ssgiWeightSum > 1e-4
+		indirectRadiance = ssgiWeightSum > 1e-4
 			? ssgiAccum / ssgiWeightSum
-			: textureLod(noise_ssgi_sampler, clamp(logicalTexcoord, ssgiTexel * 0.5, vec2(1.0) - ssgiTexel * 0.5), 0.0).rgb;
-		// Multiply by surface albedo for physically grounded color bleeding, and
-		// apply subtle AO attenuation without double-darkening direct light.
+			: textureLod(noise_ssgi_history_sampler, clamp(logicalTexcoord, ssgiTexel * 0.5, vec2(1.0) - ssgiTexel * 0.5), 0.0).rgb;
 		float indirectAo = 1.0;
 		#if AO == 1
-		indirectAo = 1.0 - occlusion * 0.30;
+		indirectAo = 1.0 - occlusion * 0.25;
 		#endif
-		color.rgb += indirectRadiance * surfaceAlbedo * (0.48 * float(SSGI_STRENGTH) * indirectAo);
+		color.rgb += indirectRadiance * surfaceAlbedo * (1.15 * float(SSGI_STRENGTH) * indirectAo);
 	}
+	#endif
+
+	#if DEBUG_VIEW == 1
+	#if SSGI > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	color.rgb = indirectRadiance * surfaceAlbedo * (1.15 * float(SSGI_STRENGTH));
+	#else
+	color.rgb = vec3(0.0);
+	#endif
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 2
+	color.rgb = texture(colortex1, texcoord).rgb;
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 3
+	color.rgb = texture(colortex2, texcoord).rgb;
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 4
+	#if SSGI > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	color.rgb = indirectRadiance;
+	#else
+	color.rgb = vec3(0.0);
+	#endif
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 5
+	#if SSGI > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	color.rgb = mix(vec3(0.90, 0.15, 0.10), vec3(0.15, 0.90, 0.25), ssgiConfidence);
+	#else
+	color.rgb = vec3(0.0);
+	#endif
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
 	#endif
 
 	#ifdef NETHER
