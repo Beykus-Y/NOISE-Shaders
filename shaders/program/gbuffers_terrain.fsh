@@ -110,11 +110,17 @@ void main() {
 	puddlePattern = clamp(puddlePattern, 0.0, 1.0);
 
 	// Wet horizontal material is visibly darker and colder, with irregular
-	// patches of dim sky sheen. The current rain strength makes it react now;
-	// wetness keeps the surface damp briefly after the storm ends.
+	// patches of dim sky sheen and subtle Fresnel/directional highlights.
 	color.rgb *= mix(vec3(1.0), vec3(0.46, 0.60, 0.66), wetSurface * 0.82);
 	float wetSheen = wetSurface * puddlePattern * smoothstep(0.25, 1.0, lmcoord.y);
-	color.rgb += vec3(0.095, 0.130, 0.160) * wetSheen;
+	vec3 toCameraDir = noiseSafeNormalize(-viewPosition, vec3(0.0, 0.0, 1.0));
+	vec3 safeViewNormal = noiseSafeNormalize(normal, vec3(0.0, 1.0, 0.0));
+	float wetFresnel = pow(1.0 - clamp(dot(safeViewNormal, toCameraDir), 0.0, 1.0), 3.0);
+	vec3 wetHalf = noiseSafeNormalize(toCameraDir + noiseSafeNormalize(shadowLightPosition, vec3(0.0, 1.0, 0.0)), vec3(0.0, 1.0, 0.0));
+	float wetSpecular = pow(max(dot(safeViewNormal, wetHalf), 0.0), 36.0) * shadowVisibility;
+	vec3 wetSkySheen = mix(vec3(0.045, 0.065, 0.085), vec3(0.11, 0.15, 0.19), daylight);
+	color.rgb += wetSkySheen * wetSheen * mix(0.65, 1.65, wetFresnel);
+	color.rgb += noiseDirectionalTint(daylight) * wetSpecular * wetSheen * mix(0.08, 0.24, daylight);
 
 	// Authored cave materials are evaluated from the unlit texture so their
 	// mineral pixels remain visible in darkness without making the host rock or

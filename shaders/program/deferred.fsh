@@ -211,13 +211,13 @@ void main() {
 		}
 	}
 	float aoDistanceFade = 1.0 - smoothstep(64.0, 96.0, centerLinearDepth);
-	occlusion = clamp(occlusion * 0.30 * aoDistanceFade, 0.0, 1.0);
+	occlusion = clamp(occlusion * 0.36 * aoDistanceFade, 0.0, 1.0);
 	#ifdef NETHER
-	color.rgb *= 1.0 - occlusion * 0.32;
+	color.rgb *= 1.0 - occlusion * 0.36;
 	#elif defined(END)
-	color.rgb *= 1.0 - occlusion * 0.26;
+	color.rgb *= 1.0 - occlusion * 0.30;
 	#else
-	color.rgb *= 1.0 - occlusion * mix(0.22, 0.40, daylight);
+	color.rgb *= 1.0 - occlusion * mix(0.24, 0.44, daylight);
 	#endif
 	#endif
 

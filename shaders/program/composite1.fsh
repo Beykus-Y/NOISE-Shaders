@@ -12,6 +12,7 @@ uniform float viewHeight;
 uniform int frameCounter;
 uniform vec3 cameraPosition;
 uniform vec3 previousCameraPosition;
+uniform mat4 gbufferProjection;
 uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferModelViewInverse;
 uniform mat4 gbufferPreviousProjection;
@@ -90,6 +91,10 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 	validProjection = validProjection && all(lessThan(historyUv, scale - pixelSize * 0.5));
 	validProjection = validProjection && length(cameraPosition - previousCameraPosition) < 8.0;
 	validProjection = validProjection && frameCounter > 1;
+	float projectionDelta = length(gbufferProjection[0] - gbufferPreviousProjection[0])
+		+ length(gbufferProjection[1] - gbufferPreviousProjection[1])
+		+ length(gbufferProjection[2] - gbufferPreviousProjection[2]);
+	validProjection = validProjection && projectionDelta < 1e-5;
 
 	vec4 historySample = texture(colortex6, clamp(historyUv, pixelSize * 0.5, scale - pixelSize * 0.5));
 	if (!skyPixel) {

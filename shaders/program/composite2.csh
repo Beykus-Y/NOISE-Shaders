@@ -37,6 +37,42 @@ float noiseLinearViewDepth(float depth) {
 	return abs(viewDepth.z / safeW);
 }
 
+// 5-tap Catmull-Rom history fetch preserves fine foliage and texture sharpness
+// during slow camera motion; neighborhood clamping below prevents ringing.
+vec4 noiseSampleHistoryCatmullRom(sampler2D historyTex, vec2 uv, ivec2 texSize) {
+	vec2 texSizeF = vec2(texSize);
+	vec2 samplePos = uv * texSizeF;
+	vec2 texCenter = floor(samplePos - 0.5) + 0.5;
+	vec2 f = samplePos - texCenter;
+	vec2 f2 = f * f;
+	vec2 f3 = f2 * f;
+
+	vec2 w0 = f2 - 0.5 * (f3 + f);
+	vec2 w1 = 1.5 * f3 - 2.5 * f2 + 1.0;
+	vec2 w3 = 0.5 * (f3 - f2);
+	vec2 w2 = 1.0 - w0 - w1 - w3;
+
+	vec2 w12 = w1 + w2;
+	vec2 offset12 = w2 / max(w12, vec2(1e-5));
+	vec2 invSize = 1.0 / texSizeF;
+	vec2 minUv = 0.5 * invSize;
+	vec2 maxUv = 1.0 - minUv;
+
+	vec2 tc0 = clamp((texCenter - 1.0) * invSize, minUv, maxUv);
+	vec2 tc3 = clamp((texCenter + 2.0) * invSize, minUv, maxUv);
+	vec2 tc12 = clamp((texCenter + offset12) * invSize, minUv, maxUv);
+
+	vec4 centerSample = texture(historyTex, tc12);
+	vec3 result =
+		texture(historyTex, vec2(tc12.x, tc0.y)).rgb * (w12.x * w0.y) +
+		texture(historyTex, vec2(tc0.x, tc12.y)).rgb * (w0.x * w12.y) +
+		centerSample.rgb * (w12.x * w12.y) +
+		texture(historyTex, vec2(tc3.x, tc12.y)).rgb * (w3.x * w12.y) +
+		texture(historyTex, vec2(tc12.x, tc3.y)).rgb * (w12.x * w3.y);
+	float weightSum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+	return vec4(max(result / max(weightSum, 1e-5), vec3(0.0)), centerSample.a);
+}
+
 vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 	ivec2 sourcePixel, ivec2 viewportSize, vec2 depthLogicalUv, vec3 currentColor) {
 	float encodedCount = noiseTemporalEncodeSamples(1.0);
@@ -107,7 +143,7 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 	validHistory = validHistory && projectionDelta < 1e-5;
 
 	vec2 safeHistoryUv = clamp(historyUv, halfPixel, vec2(1.0) - halfPixel);
-	vec4 historySample = texture(colortex6, safeHistoryUv);
+	vec4 historySample = noiseSampleHistoryCatmullRom(colortex6, safeHistoryUv, outputSize);
 	ivec2 historyPixel = clamp(ivec2(floor(safeHistoryUv * vec2(outputSize))),
 		ivec2(0), outputSize - 1);
 	if (!skyPixel) {
