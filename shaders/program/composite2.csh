@@ -204,16 +204,14 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 	vec2 sourceUv = (vec2(sourcePixel) + 0.5) / vec2(outputSize);
 	float reactiveMask = texture(colortex3, sourceUv).r;
 	float opaqueDepth = texture(depthtex1, sourceUv).r;
-	float preHandDepth = texture(depthtex2, sourceUv).r;
 	bool translucentPixel = currentDepth + 1e-6 < opaqueDepth;
-	bool handPixel = currentDepth + 1e-6 < preHandDepth;
-	float responsiveSurface = handPixel ? 0.08 : (translucentPixel ? 0.35 : 1.0);
+	float responsiveSurface = translucentPixel ? 0.35 : 1.0;
 	float reactiveConfidence = 1.0 - reactiveMask * 0.72;
 	// A confirmed opaque surface needs a temporal lock: sub-pixel coverage is
 	// expected to change with jitter and must not be mistaken for a scene cut.
 	// Depth reprojection still rejects actual disocclusions at silhouettes.
 	float lockFloor = mix(0.72, 0.12, max(reactiveMask,
-		handPixel ? 1.0 : (translucentPixel ? 0.72 : 0.0)));
+		translucentPixel ? 0.72 : 0.0));
 	colorConfidence = max(colorConfidence, lockFloor);
 	float edgeConfidence = mix(1.0, 0.82, depthEdge);
 	// Volumetric clouds are animated transparent content. A shorter effective

@@ -142,10 +142,8 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 	colorConfidence = mix(colorConfidence, max(colorConfidence, 0.82), penumbraMask);
 	float skyResponse = skyPixel ? 0.72 : 1.0;
 	float opaqueDepth = texture(depthtex1, physicalUv).r;
-	float preHandDepth = texture(depthtex2, physicalUv).r;
 	bool translucentPixel = currentDepth + 1e-6 < opaqueDepth;
-	bool handPixel = currentDepth + 1e-6 < preHandDepth;
-	float responsiveSurface = handPixel ? 0.12 : (translucentPixel ? 0.42 : 1.0);
+	float responsiveSurface = translucentPixel ? 0.42 : 1.0;
 	float historyConfidence = validProjection
 		? motionConfidence * colorConfidence * skyResponse * responsiveSurface
 		: 0.0;
