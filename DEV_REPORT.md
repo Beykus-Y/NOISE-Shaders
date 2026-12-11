@@ -1,59 +1,34 @@
-# NOISE Shaders — Dev Report (`NOISE-Shaders_v0.2.1-dev`)
+# NOISE Shaders — Dev Report (`NOISE-Shaders_v0.3.0-dev`)
 
-**Текущая ветка:** `dev/0.2.1` (ответвлена от `main` @ `800f12f`)  
-**Статус:** Итерация 2 реализована и готова к игровому тестированию.
-
----
-
-## Диагностика по результатам Итерации 1
-
-- **Конфигурации Iris:** в `shaderpacks/` нет `.txt` файлов переопределений; оба пака работают на идентичных профилях (`shaders.properties` и `noise_options.glsl` полностью совпадают между `0.2.0` и `0.2.1-dev`).
-- **Яркость суши:** `0.2.1-dev` светлее на суше по сравнению с `0.2.0`, потому что прежний нелинейный `depth - sampleDepth` AO в `0.2.0` создавал ложное самозатенение (15–35%) на ровных полах и пологих склонах. Переход на линейный AO убрал это ложное затемнение. В Итерации 2 чисто геометрическое AO в углах слегка усилено без возврата самозатенения на плоских поверхностях.
-- **Вода с берега (50 → 31 FPS в моментальном замере):** ни августовские коммиты (`800f12f`), ни Итерация 1 не добавляли тяжёлой работы в `gbuffers_water.fsh`. Разброс, вероятнее всего, связан с моментальным замером/нагрузкой сцены, однако аудит выявил реальные универсальные узкие места в `gbuffers_water.fsh` (полное `mat4 * vec4` в каждом шаге SSR и безусловный `noiseCloudLayer` до SSR), которые исправлены в Итерации 2.
-
-## Выполненные изменения (Итерация 2)
-
-1. **Оптимизация и улучшение воды (`shaders/program/gbuffers_water.fsh`)**
-   - `noiseWaterViewZ` вместо `reconstructViewPosition` внутри цикла SSR и бинарного уточнения.
-   - Пропуск `skyReflection` (и 14-шагового raymarch облаков) при полном перекрытии SSR-отражением.
-   - Лунный блик на воде ночью.
-2. **Чёткость TAA (`shaders/program/composite2.csh`, `shaders/program/composite1.fsh`)**
-   - 5-tap Catmull-Rom фильтр истории в `composite2.csh`.
-   - Проверка изменения проекции в `composite1.fsh`.
-3. **Мокрые поверхности и баланс AO (`shaders/program/gbuffers_terrain.fsh`, `shaders/program/deferred.fsh`)**
-   - Fresnel + направленный specular-блик на мокрых блоках в дождь.
-   - Усиление чистого углового AO в `deferred.fsh`.
+**Текущая ветка:** `dev/0.3.0` (ответвлена от `dev/0.2.1` @ `1f05945`)  
+**Статус:** Milestone 1 (SSGI) реализован и готов к игровому тестированию.  
+**Контрольные сборки:** `NOISE-Shaders_v0.2.0.zip` и `NOISE-Shaders_v0.2.1-dev` не изменялись.
 
 ---
 
-## Восстановленный контекст
+## Архитектура SSGI (`0.3.0-dev`)
 
-- Найден оригинальный репозиторий `Beykus-Y/NOISE-Shaders` на GitHub.
-- На Modrinth последняя опубликованная версия — `0.2.0` (`01f5fee` от 2026-07-31).
-- В `main` на GitHub уже присутствовали два незарелизенных коммита (`70b8688` и `800f12f` от 2026-08-14): свечение локальных источников света в тумане/волюметриках, учёт ночных теней и пространственный хеш угла PCF.
-- Рабочая DEV-директория `shaderpacks\NOISE-Shaders_v0.2.1-dev` создана на базе актуального `main` без изменения оригинального `NOISE-Shaders_v0.2.0.zip`.
+1. **G-Buffer экспорт (`colortex1`, `colortex2`)**
+   - `colortex1` (`RGBA8`): мировая нормаль (`rgb = n * 0.5 + 0.5`), маска валидной поверхности (`a = 1.0` для геометрии, `0.0` для неба).
+   - `colortex2` (`RGBA8`): непросвеченное альбедо поверхности для физически корректного color bleeding (`indirectRadiance * albedo`).
+   - Отключён blending для `colortex1` и `colortex2` в `shaders.properties`.
 
-## Выполненные изменения (Итерация 1)
+2. **Полуразмерный SSGI Compute + Временная репроекция (`deferred.csh`)**
+   - `noiseTraceSsgi` (`lib/noise_ssgi.glsl`): 2 / 4 / 6 лучей × 8 / 12 / 16 шагов (14–28 м) в зависимости от `SSGI` (1/2/3), с косинус-взвешенной полусферой, R2/IGN-дизерингом и backface rejection (`dot(hitViewNormal, rayDir) > 0.35`).
+   - Временное накопление до 12 кадров с проверкой disocclusion по `noise_ssgi_depth_sampler`.
 
-1. **Ранний `discard` в G-buffer фрагментных шейдерах**
-   - `shaders/program/gbuffers_terrain.fsh`
-   - `shaders/program/gbuffers_entities.fsh`
-   - `shaders/program/gbuffers_block.fsh`
-   - `shaders/program/gbuffers_hand.fsh`
-2. **Линейный дистанционно-адаптивный AO**
-   - `shaders/program/deferred.fsh` (`noiseFastLinearDepth`, линейный AO с range check и clamp под `NOISE_RENDER_SCALE`).
-3. **Улучшенный Bloom без 8-точечных колец и с масштабом под 1440p**
-   - `shaders/program/composite.csh`
-   - `shaders/program/composite.fsh`
-4. **Оптимизация дождевых колец на воде и цикла волюметриков**
-   - `shaders/program/gbuffers_water.fsh`
-   - `shaders/lib/noise_volumetrics.glsl`
+3. **Пространственный денойзер и апсемпл (`deferred1.csh`, `deferred.fsh`)**
+   - `deferred1.csh`: 8-соседний bilateral фильтр (по нормалям `pow(..., 8.0)` и линейной глубине) сохраняет стабилизированный результат в `noise_ssgi_history_img` и текущую глубину в `noise_ssgi_depth_img`.
+   - `deferred.fsh`: 5-tap depth-aware + normal-aware upsample с интеграцией до тумана, волюметриков и `colortex5` (чтобы вода отражала уже освещённую SSGI сцену).
+
+4. **Бюджет VRAM на 2560×1440:** ~47.9 МБ дополнительно (`colortex1` + `colortex2` + 3 half-res custom images).
 
 ## Проверка
 
-- Статическая проверка баланса фигурных скобок и препроцессорных директив (`#if` / `#endif`) по всем 9 изменённым файлам пройдена без ошибок.
-- Игровой запуск и замеры FPS в Minecraft ещё не проводились (ожидается тестирование пользователем).
+- Статическая проверка баланса скобок, препроцессора (`#if`/`#endif`), существования всех `#include` и обёрток измерений (`world0`, `world-1`, `world1`) для `deferred1.csh` пройдена без ошибок.
+- Игровое тестирование и замеры FPS в Minecraft ожидаются.
 
-## Следующие шаги (после или параллельно с фидбэком)
+## Известные наблюдения для следующих этапов
 
-- Итерация 2: 5-tap Catmull-Rom выборка истории TAA в `composite2.csh`, улучшение PCF-теней (`noise_shadows.glsl`), выравнивание `composite1.fsh` fallback по проверке матрицы проекции.
+- **Горизонтальные полосы на дальней поверхности воды** (отмечены в 0.2.0 и 0.2.1-dev): запланировано исследование и исправление в этапе **Water & Reflections Overhaul** (после тестирования SSGI).
+- Далее по плану: Colored Block Lighting, GTAO/Contact Shadows, Water & Reflections Overhaul.

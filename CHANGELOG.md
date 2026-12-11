@@ -1,5 +1,16 @@
 # NOISE Shaders — Changelog
 
+## 0.3.0-dev (Milestone 1: Lighting Overhaul — SSGI) — 2026-12-11
+
+### Screen-Space Global Illumination (SSGI)
+- Добавлен полноценный полуразмерный (`0.5 × 0.5`) compute-пайплайн SSGI для Iris (`deferred.csh` → `deferred1.csh` → `deferred.fsh`):
+  - Экспорт мировых нормалей (`colortex1`, `RGBA8`) и альбедо поверхностей (`colortex2`, `RGBA8`) из `gbuffers_terrain`, `gbuffers_entities`, `gbuffers_block` и маски неба из `gbuffers_skybasic`.
+  - Трассировка лучей по косинус-взвешенной полусфере с пространственно-временным распределением, проверкой толщины и отбраковкой обратной стороны тонких стен (backface rejection) для защиты от утечек света.
+  - Временная репроекция и накопление истории до 12 кадров (`noise_ssgi_img`, `noise_ssgi_history_img`, `noise_ssgi_depth_img`) с проверкой disocclusion по линейной глубине и сбросом при телепортации/смене проекции.
+  - Пространственный 8-соседний depth-aware + normal-aware двусторонний фильтр (`deferred1.csh`) и 5-выборочный bilateral upsample (`deferred.fsh`).
+  - Физически обоснованное переотражение и color bleeding через умножение непрямого света на альбедо принимающей поверхности с интеграцией до тумана и водных отражений (`colortex5`).
+- Добавлены настройки `SSGI` (`Off`, `Low`, `Balanced`, `High`) и `SSGI_STRENGTH` (`0.50`–`1.50`) с локализацией (`en_US`, `ru_RU`) и привязкой к профилям (`POTATO`/`LOW`: Off, `MEDIUM`: Low, `BALANCED`/`HIGH`: Balanced, `ULTRA`: High).
+
 ## 0.2.1-dev (Итерация 2) — 2026-12-11
 
 ### Отражения и вода
