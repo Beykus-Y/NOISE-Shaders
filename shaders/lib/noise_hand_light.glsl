@@ -21,10 +21,10 @@ vec3 noiseHandLightOrigin(
 	mat4 modelViewInv,
 	float handSign
 ) {
-	vec3 rightVec = noiseSafeNormalize(modelViewInv[0].xyz, vec3(1.0, 0.0, 0.0));
-	vec3 forwardVec = noiseSafeNormalize(-modelViewInv[2].xyz, vec3(0.0, 0.0, -1.0));
-	return -relativeEyePos + vec3(0.0, -0.45, 0.0) +
-		rightVec * (0.28 * handSign) + forwardVec * 0.18;
+	// Keep the light anchored to the player's torso in world space, independent
+	// of camera pitch/zoom in 3rd-person views.
+	vec3 rightXZ = noiseSafeNormalize(vec3(modelViewInv[0].x, 0.0, modelViewInv[0].z), vec3(1.0, 0.0, 0.0));
+	return -relativeEyePos + vec3(0.0, -0.45, 0.0) + rightXZ * (0.20 * handSign);
 }
 
 float noiseTraceHandShadow(
@@ -42,13 +42,15 @@ float noiseTraceHandShadow(
 	#else
 	vec3 toHand = handViewPos - surfaceViewPos;
 	float dist = length(toHand);
-	if (dist < 0.35 || dist > float(HAND_LIGHT_RANGE)) return 1.0;
+	if (dist < 0.85 || dist > float(HAND_LIGHT_RANGE)) return 1.0;
 
 	vec3 rayDir = toHand / dist;
-	float maxTrace = min(dist - 0.25, 5.5);
-	if (maxTrace <= 0.15) return 1.0;
+	// Stop short of the player's own 3rd-person body (0.75m) so the player
+	// mesh does not cast jagged angular self-shadows onto the ground.
+	float maxTrace = min(dist - 0.75, 5.0);
+	if (maxTrace <= 0.20) return 1.0;
 
-	vec3 rayStart = surfaceViewPos + rayDir * 0.08;
+	vec3 rayStart = surfaceViewPos + rayDir * 0.12;
 	vec3 rayEnd = rayStart + rayDir * maxTrace;
 	if (rayEnd.z > -0.05) {
 		float tNear = (-0.05 - rayStart.z) / max(rayDir.z, 1e-4);
@@ -61,10 +63,11 @@ float noiseTraceHandShadow(
 	vec2 pixelSize = 1.0 / fullSize;
 	vec2 minUv = pixelSize * 0.5;
 	vec2 maxUv = renderScale - pixelSize * 0.5;
+	float ign = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
 
-	const int steps = 6;
-	for (int i = 1; i <= steps; ++i) {
-		float f = float(i) / float(steps);
+	const int steps = 10;
+	for (int i = 0; i < steps; ++i) {
+		float f = (float(i) + 0.35 + 0.65 * ign) / float(steps);
 		vec4 clip = mix(clip0, clip1, f);
 		if (clip.w <= 1e-5) break;
 		vec2 logUv = (clip.xy / clip.w) * 0.5 + 0.5;
@@ -79,8 +82,8 @@ float noiseTraceHandShadow(
 		float hitZ = abs(vz / (abs(vw) > 1e-6 ? vw : 1e-6));
 		float rayZ = -mix(rayStart.z, rayEnd.z, f);
 		float diff = rayZ - hitZ;
-		if (diff > 0.04 && diff < 0.65) {
-			return 0.22;
+		if (diff > 0.06 && diff < 0.75) {
+			return 0.55;
 		}
 	}
 	return 1.0;
