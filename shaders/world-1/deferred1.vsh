@@ -1,6 +1,6 @@
 #version 330 compatibility
 
-#define OVERWORLD
+#define NETHER
 #include "/lib/noise_dimension.glsl"
 
-#include "/program/deferred.vsh"
+#include "/program/deferred1.vsh"
