@@ -151,8 +151,11 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 		+ length(gbufferProjection[2] - gbufferPreviousProjection[2]);
 	validHistory = validHistory && projectionDelta < 1e-5;
 
+	if (!validHistory) {
+		return vec4(currentColor, encodedCount);
+	}
+
 	vec2 safeHistoryUv = clamp(historyUv, halfPixel, vec2(1.0) - halfPixel);
-	vec4 historySample = noiseSampleHistoryCatmullRom(colortex6, safeHistoryUv, outputSize);
 	ivec2 historyPixel = clamp(ivec2(floor(safeHistoryUv * vec2(outputSize))),
 		ivec2(0), outputSize - 1);
 	if (!skyPixel) {
@@ -162,9 +165,12 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 		float previousViewDepth = noiseLinearViewDepth(previousDepth);
 		float expectedPreviousViewDepth = noiseLinearViewDepth(expectedPreviousDepth);
 		float depthTolerance = 0.035 + expectedPreviousViewDepth * 0.0025;
-		validHistory = validHistory &&
-			abs(previousViewDepth - expectedPreviousViewDepth) < depthTolerance;
+		if (abs(previousViewDepth - expectedPreviousViewDepth) >= depthTolerance) {
+			return vec4(currentColor, encodedCount);
+		}
 	}
+
+	vec4 historySample = noiseSampleHistoryCatmullRom(colortex6, safeHistoryUv, outputSize);
 
 	vec3 neighborhoodMin = currentColor;
 	vec3 neighborhoodMax = currentColor;

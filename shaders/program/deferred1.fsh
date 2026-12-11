@@ -296,46 +296,80 @@ void main() {
 	surfaceBlockLight = surfaceLightMetadata.y;
 	#endif
 
+	vec4 centerNormSample = texture(colortex1, texcoord);
+	bool hasCenterNormal = centerNormSample.a > 0.5;
+	vec3 centerWorldNormal = hasCenterNormal
+		? noiseSafeNormalize(centerNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0))
+		: vec3(0.0, 1.0, 0.0);
+	vec3 surfaceAlbedo = texture(colortex2, texcoord).rgb;
+
 	float occlusion = 0.0;
-	#if AO == 2 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
-	// Bilateral depth-aware & normal-aware upsample of half-resolution GTAO.
-	vec4 aoCenterNormS = texture(colortex1, texcoord);
-	if (aoCenterNormS.a > 0.5) {
-		vec3 aoCenterN = noiseSafeNormalize(aoCenterNormS.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
-		float aoCenterZ = max(-viewPosition.z, 0.05);
-		ivec2 aoSize = textureSize(noise_ao_history_sampler, 0);
-		vec2 aoTexel = 1.0 / vec2(aoSize);
-		vec2 aoFullSize = vec2(viewWidth, viewHeight);
-		vec2 aoRenderScale = noiseRenderScale2(aoFullSize);
-		vec2 aoPixel = 1.0 / aoFullSize;
-		vec2 minPhys = aoPixel * 0.5;
-		vec2 maxPhys = aoRenderScale - aoPixel * 0.5;
-		vec2 aoOffsets[5] = vec2[5](
+	vec3 indirectRadiance = vec3(0.0);
+	float ssgiConfidence = 0.0;
+	#if (AO == 2 || SSGI > 0) && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	// Unified bilateral depth-aware & normal-aware upsample for half-res GTAO & SSGI.
+	if (hasCenterNormal) {
+		float centerZ = max(-viewPosition.z, 0.05);
+		#if AO == 2
+		ivec2 halfResSize = textureSize(noise_ao_history_sampler, 0);
+		#else
+		ivec2 halfResSize = textureSize(noise_ssgi_history_sampler, 0);
+		#endif
+		vec2 halfTexel = 1.0 / vec2(halfResSize);
+		vec2 halfFullSize = vec2(viewWidth, viewHeight);
+		vec2 halfRenderScale = noiseRenderScale2(halfFullSize);
+		vec2 halfPixelSize = 1.0 / halfFullSize;
+		vec2 minPhys = halfPixelSize * 0.5;
+		vec2 maxPhys = halfRenderScale - halfPixelSize * 0.5;
+		vec2 upOffsets[5] = vec2[5](
 			vec2(0.0, 0.0),
-			vec2(-aoTexel.x, 0.0), vec2(aoTexel.x, 0.0),
-			vec2(0.0, -aoTexel.y), vec2(0.0, aoTexel.y)
+			vec2(-halfTexel.x, 0.0), vec2(halfTexel.x, 0.0),
+			vec2(0.0, -halfTexel.y), vec2(0.0, halfTexel.y)
 		);
+		#if AO == 2
 		float aoSum = 0.0;
-		float aoW = 0.0;
+		#endif
+		#if SSGI > 0
+		vec3 ssgiAccum = vec3(0.0);
+		#endif
+		float upWeightSum = 0.0;
+		vec2 clampedCenterUv = clamp(logicalTexcoord, halfTexel * 0.5, vec2(1.0) - halfTexel * 0.5);
 		for (int i = 0; i < 5; ++i) {
-			vec2 tapLogUv = clamp(logicalTexcoord + aoOffsets[i], aoTexel * 0.5, vec2(1.0) - aoTexel * 0.5);
-			vec2 tapPhysUv = clamp(tapLogUv * aoRenderScale, minPhys, maxPhys);
+			vec2 tapLogUv = clamp(logicalTexcoord + upOffsets[i], halfTexel * 0.5, vec2(1.0) - halfTexel * 0.5);
+			vec2 tapPhysUv = clamp(tapLogUv * halfRenderScale, minPhys, maxPhys);
 			float tapD = textureLod(depthtex1, tapPhysUv, 0.0).r;
 			if (tapD >= 0.9999) continue;
 			vec4 tapN = textureLod(colortex1, tapPhysUv, 0.0);
 			if (tapN.a < 0.5) continue;
 			vec3 tapWorldN = noiseSafeNormalize(tapN.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
-			float nW = pow(max(dot(aoCenterN, tapWorldN), 0.0), 6.0);
+			float nW = pow(max(dot(centerWorldNormal, tapWorldN), 0.0), 6.0);
 			float tapZ = noiseFastLinearDepth(tapD);
-			float dRel = abs(aoCenterZ - tapZ) / max(aoCenterZ * 0.08, 0.10);
+			float dRel = abs(centerZ - tapZ) / max(centerZ * 0.08, 0.10);
 			float w = (i == 0 ? 1.0 : 0.7) * nW * exp(-dRel * dRel);
+			#if AO == 2
 			aoSum += textureLod(noise_ao_history_sampler, tapLogUv, 0.0).r * w;
-			aoW += w;
+			#endif
+			#if SSGI > 0
+			vec4 tapSsgi = textureLod(noise_ssgi_history_sampler, tapLogUv, 0.0);
+			ssgiAccum += tapSsgi.rgb * w;
+			if (i == 0) ssgiConfidence = clamp(tapSsgi.a * 16.0 / 12.0, 0.0, 1.0);
+			#endif
+			upWeightSum += w;
 		}
-		float gtaoVis = aoW > 1e-4 ? (aoSum / aoW) : textureLod(noise_ao_history_sampler,
-			clamp(logicalTexcoord, aoTexel * 0.5, vec2(1.0) - aoTexel * 0.5), 0.0).r;
+		#if AO == 2
+		float gtaoVis = upWeightSum > 1e-4
+			? (aoSum / upWeightSum)
+			: textureLod(noise_ao_history_sampler, clampedCenterUv, 0.0).r;
 		occlusion = clamp(1.0 - gtaoVis, 0.0, 1.0);
+		#endif
+		#if SSGI > 0
+		indirectRadiance = upWeightSum > 1e-4
+			? (ssgiAccum / upWeightSum)
+			: textureLod(noise_ssgi_history_sampler, clampedCenterUv, 0.0).rgb;
+		#endif
 	}
+	#endif
+	#if AO == 2 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 	#ifdef NETHER
 	color.rgb *= 1.0 - occlusion * 0.42;
 	#elif defined(END)
@@ -383,12 +417,10 @@ void main() {
 
 	float contactShadow = 1.0;
 	#if CONTACT_SHADOWS == 1 && !defined(NETHER)
-	vec4 csNormSample = texture(colortex1, texcoord);
 	// Skip self-shadowing on thin crossed-quad foliage (a == 0.75) to avoid
 	// dark stripes across grass blades while keeping contact shadows on solid blocks.
-	if (csNormSample.a > 0.88) {
-		vec3 csWorldN = noiseSafeNormalize(csNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
-		vec3 csViewN = noiseSafeNormalize(mat3(gbufferModelView) * csWorldN, vec3(0.0, 1.0, 0.0));
+	if (centerNormSample.a > 0.88) {
+		vec3 csViewN = noiseSafeNormalize(mat3(gbufferModelView) * centerWorldNormal, vec3(0.0, 1.0, 0.0));
 		vec3 csLightDir = noiseSafeNormalize(shadowLightPosition, vec3(0.0, 1.0, 0.0));
 		float csRaw = noiseScreenSpaceContactShadow(viewPosition, csViewN, csLightDir, max(-viewPosition.z, 0.05));
 		#if !defined(END)
@@ -403,52 +435,7 @@ void main() {
 	#endif
 
 	#if SSGI > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
-	// Bilateral depth-aware & normal-aware upsample of spatially & temporally
-	// denoised half-resolution SSGI (written by deferred1.csh).
-	vec4 centerNormSample = texture(colortex1, texcoord);
-	vec3 surfaceAlbedo = texture(colortex2, texcoord).rgb;
-	vec3 indirectRadiance = vec3(0.0);
-	float ssgiConfidence = 0.0;
-	if (centerNormSample.a > 0.5) {
-		vec3 centerWorldNormal = noiseSafeNormalize(centerNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
-		float centerZ = max(-viewPosition.z, 0.05);
-		ivec2 ssgiSize = textureSize(noise_ssgi_history_sampler, 0);
-		vec2 ssgiTexel = 1.0 / vec2(ssgiSize);
-		vec2 ssgiFullSize = vec2(viewWidth, viewHeight);
-		vec2 ssgiRenderScale = noiseRenderScale2(ssgiFullSize);
-		vec2 ssgiPixelSize = 1.0 / ssgiFullSize;
-		vec2 minPhys = ssgiPixelSize * 0.5;
-		vec2 maxPhys = ssgiRenderScale - ssgiPixelSize * 0.5;
-
-		vec2 ssgiOffsets[5] = vec2[5](
-			vec2(0.0, 0.0),
-			vec2(-ssgiTexel.x, 0.0), vec2(ssgiTexel.x, 0.0),
-			vec2(0.0, -ssgiTexel.y), vec2(0.0, ssgiTexel.y)
-		);
-		vec3 ssgiAccum = vec3(0.0);
-		float ssgiWeightSum = 0.0;
-		for (int i = 0; i < 5; ++i) {
-			vec2 tapLogUv = clamp(logicalTexcoord + ssgiOffsets[i],
-				ssgiTexel * 0.5, vec2(1.0) - ssgiTexel * 0.5);
-			vec2 tapPhysUv = clamp(tapLogUv * ssgiRenderScale, minPhys, maxPhys);
-			float tapDepth = textureLod(depthtex1, tapPhysUv, 0.0).r;
-			if (tapDepth >= 0.9999) continue;
-			vec4 tapNorm = textureLod(colortex1, tapPhysUv, 0.0);
-			if (tapNorm.a < 0.5) continue;
-			vec3 tapWorldNormal = noiseSafeNormalize(tapNorm.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
-			float normW = pow(max(dot(centerWorldNormal, tapWorldNormal), 0.0), 6.0);
-			float tapZ = noiseFastLinearDepth(tapDepth);
-			float depthRel = abs(centerZ - tapZ) / max(centerZ * 0.08, 0.10);
-			float depthW = exp(-depthRel * depthRel);
-			float w = (i == 0 ? 1.0 : 0.7) * normW * depthW;
-			vec4 tapSsgi = textureLod(noise_ssgi_history_sampler, tapLogUv, 0.0);
-			ssgiAccum += tapSsgi.rgb * w;
-			if (i == 0) ssgiConfidence = clamp(tapSsgi.a * 16.0 / 12.0, 0.0, 1.0);
-			ssgiWeightSum += w;
-		}
-		indirectRadiance = ssgiWeightSum > 1e-4
-			? ssgiAccum / ssgiWeightSum
-			: textureLod(noise_ssgi_history_sampler, clamp(logicalTexcoord, ssgiTexel * 0.5, vec2(1.0) - ssgiTexel * 0.5), 0.0).rgb;
+	if (hasCenterNormal) {
 		float indirectAo = 1.0;
 		#if AO >= 1
 		indirectAo = 1.0 - occlusion * 0.25;
@@ -461,34 +448,24 @@ void main() {
 	vec3 voxelLight = vec3(0.0);
 	float voxelGridMask = noiseVoxelGridMask(playerPosition, cameraPosition);
 	if (voxelGridMask > 0.001) {
-		vec4 voxNormSample = texture(colortex1, texcoord);
-		vec3 voxWorldNormal = voxNormSample.a > 0.5
-			? noiseSafeNormalize(voxNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0))
-			: vec3(0.0, 1.0, 0.0);
-		vec3 sampleWorldPos = playerPosition + cameraPosition + voxWorldNormal * 0.55;
+		vec3 sampleWorldPos = playerPosition + cameraPosition + centerWorldNormal * 0.55;
 		vec3 voxelUvw = clamp(noiseVoxelWorldToUvw(sampleWorldPos, cameraPosition),
 			vec3(0.5 / NOISE_VOXEL_SIZE_F), vec3(1.0 - 0.5 / NOISE_VOXEL_SIZE_F));
 		voxelLight = max(textureLod(noise_voxel_light_b_sampler, voxelUvw, 0.0).rgb, vec3(0.0));
 
-		vec3 voxAlbedo = texture(colortex2, texcoord).rgb;
 		float voxAo = 1.0;
 		#if AO >= 1
 		voxAo = 1.0 - occlusion * 0.30;
 		#endif
-		color.rgb += voxelLight * voxAlbedo * (0.78 * float(VOXEL_LIGHT_STRENGTH) * voxelGridMask * voxAo);
+		color.rgb += voxelLight * surfaceAlbedo * (0.78 * float(VOXEL_LIGHT_STRENGTH) * voxelGridMask * voxAo);
 	}
 	#endif
 
 	#if HAND_LIGHT > 0
-	vec4 handNormSample = texture(colortex1, texcoord);
-	vec3 handWorldNormal = handNormSample.a > 0.5
-		? noiseSafeNormalize(handNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0))
-		: vec3(0.0, 1.0, 0.0);
-	vec3 handAlbedo = texture(colortex2, texcoord).rgb;
 	vec2 handFullSize = vec2(viewWidth, viewHeight);
 	vec2 handRenderScale = noiseRenderScale2(handFullSize);
 	vec3 handLight2 = noiseEvaluateHandLighting2(
-		playerPosition, handWorldNormal, viewPosition, relativeEyePosition,
+		playerPosition, centerWorldNormal, viewPosition, relativeEyePosition,
 		gbufferModelView, gbufferModelViewInverse, gbufferProjection, gbufferProjectionInverse,
 		depthtex1, handFullSize, handRenderScale,
 		heldBlockLightValue, heldItemId, heldBlockLightValue2, heldItemId2);
@@ -496,7 +473,7 @@ void main() {
 	#if AO >= 1
 	handAo = 1.0 - occlusion * 0.25;
 	#endif
-	color.rgb += handLight2 * handAlbedo * handAo;
+	color.rgb += handLight2 * surfaceAlbedo * handAo;
 	#endif
 
 	#if DEBUG_VIEW == 1
@@ -702,7 +679,7 @@ void main() {
 	return;
 	#elif DEBUG_VIEW == 15
 	#if HAND_LIGHT > 0
-	color.rgb = handLight2 * handAlbedo;
+	color.rgb = handLight2 * surfaceAlbedo;
 	#else
 	color.rgb = vec3(0.0);
 	#endif
