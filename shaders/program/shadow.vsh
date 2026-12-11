@@ -37,7 +37,10 @@ void main() {
 				noiseIsNonSolidLightId(voxBlockId);
 			uint opacityBit = isNonSolid ? 0u : 1u;
 			uint lightBits = noiseIsVoxelLightId(voxBlockId) ? (uint(voxBlockId) << 8u) : 0u;
-			imageAtomicMax(noise_voxel_geo_img, voxelCoord, lightBits | opacityBit);
+			uint packedVoxel = lightBits | opacityBit;
+			if (packedVoxel != 0u) {
+				imageAtomicMax(noise_voxel_geo_img, voxelCoord, packedVoxel);
+			}
 		}
 	}
 	#endif

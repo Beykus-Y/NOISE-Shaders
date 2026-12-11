@@ -1,12 +1,13 @@
 #include "/lib/noise_options.glsl"
 #include "/lib/noise_voxel_lights.glsl"
+#include "/lib/noise_voxel_lpv_pass.glsl"
 
 #if VOXEL_LIGHTING > 0
-const ivec3 workGroups = ivec3(16, 16, 16);
+const ivec3 workGroups = ivec3(8, 8, 16);
 #else
 const ivec3 workGroups = ivec3(1, 1, 1);
 #endif
-layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
 
 uniform usampler3D noise_voxel_geo_sampler;
 uniform sampler3D noise_voxel_light_b_sampler;
@@ -26,8 +27,8 @@ void main() {
 	if (abs(shiftOffset.x) > 16 || abs(shiftOffset.y) > 16 || abs(shiftOffset.z) > 16) {
 		shiftOffset = ivec3(0);
 	}
-	vec3 light = noiseVoxelPropagateStep(noise_voxel_geo_sampler,
-		noise_voxel_light_b_sampler, coord, shiftOffset, true);
+	vec3 light = noiseVoxelPropagateTiled(noise_voxel_geo_sampler,
+		noise_voxel_light_b_sampler, coord, shiftOffset);
 	imageStore(noise_voxel_light_a, coord, vec4(light, 1.0));
 	#endif
 }
