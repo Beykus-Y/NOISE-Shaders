@@ -1,5 +1,12 @@
 # NOISE Shaders — Changelog
 
+## 0.3.0-dev (Milestone 7: Screen-Space Contact Shadows) — 2026-12-11
+
+### Экранные контактные тени
+- В `deferred1.fsh` добавлен `noiseScreenSpaceContactShadow` (8 шагов в clip-space до 1.85 м с IGN-дизерингом, проверкой толщины и затуханием к 32–48 м) для мелких деталей: травы, оград, ступеней и стыков блоков.
+- Применяется к прямому освещению до добавления SSGI, Voxel Lighting и Dynamic Hand Lighting, исключая двойное затемнение непрямого света.
+- Добавлена настройка `CONTACT_SHADOWS` (`Off`/`On`) в профили `MEDIUM`–`ULTRA` и диагностика `DEBUG_VIEW = 17`.
+
 ## 0.3.0-dev (Milestone 6: Ground Truth Ambient Occlusion — GTAO) — 2026-12-11
 
 ### Окружающее затенение (GTAO)

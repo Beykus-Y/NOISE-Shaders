@@ -76,6 +76,58 @@ float noiseFastLinearDepth(float depth) {
 	return abs(viewZ / safeW);
 }
 
+#if CONTACT_SHADOWS == 1 && !defined(NETHER)
+float noiseScreenSpaceContactShadow(vec3 viewPos, vec3 viewNormal, vec3 lightDir, float linearZ) {
+	if (linearZ > 48.0) return 1.0;
+	float ndotl = dot(viewNormal, lightDir);
+	if (ndotl <= 0.04) return 1.0;
+
+	const float maxTrace = 1.85;
+	const int steps = 8;
+	vec3 rayStart = viewPos + viewNormal * (0.025 + linearZ * 0.0015);
+	vec3 rayEnd = rayStart + lightDir * maxTrace;
+	if (rayEnd.z > -0.05) {
+		float tNear = (-0.05 - rayStart.z) / max(lightDir.z, 1e-4);
+		if (tNear <= 0.05) return 1.0;
+		rayEnd = rayStart + lightDir * min(maxTrace, tNear);
+	}
+
+	vec4 clip0 = gbufferProjection * vec4(rayStart, 1.0);
+	vec4 clip1 = gbufferProjection * vec4(rayEnd, 1.0);
+	vec2 fullSize = vec2(viewWidth, viewHeight);
+	vec2 renderScale = noiseRenderScale2(fullSize);
+	vec2 pixelSize = 1.0 / fullSize;
+	vec2 minUv = pixelSize * 0.5;
+	vec2 maxUv = renderScale - pixelSize * 0.5;
+	float ign = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+
+	float shadowVis = 1.0;
+	for (int i = 0; i < steps; ++i) {
+		float f = (float(i) + 0.35 + 0.65 * ign) / float(steps);
+		vec4 clip = mix(clip0, clip1, f);
+		if (clip.w <= 1e-5) break;
+		vec2 logUv = (clip.xy / clip.w) * 0.5 + 0.5;
+		if (any(lessThan(logUv, vec2(0.005))) || any(greaterThan(logUv, vec2(0.995)))) break;
+		vec2 physUv = clamp(logUv * renderScale, minUv, maxUv);
+		float sampleDepth = textureLod(depthtex1, physUv, 0.0).r;
+		if (sampleDepth >= 0.9999) continue;
+
+		float hitZ = noiseFastLinearDepth(sampleDepth);
+		float rayZ = -mix(rayStart.z, rayEnd.z, f);
+		float diff = rayZ - hitZ;
+		float thickness = 0.28 + (maxTrace / float(steps)) * 0.65;
+		if (diff > 0.025 && diff < thickness) {
+			float edgeDist = min(min(logUv.x, 1.0 - logUv.x), min(logUv.y, 1.0 - logUv.y));
+			float edgeFade = smoothstep(0.01, 0.06, edgeDist);
+			float distFade = 1.0 - smoothstep(32.0, 48.0, linearZ);
+			shadowVis = 1.0 - 0.68 * edgeFade * distFade;
+			break;
+		}
+	}
+	return shadowVis;
+}
+#endif
+
 vec4 noiseOpaqueExposureSource(vec3 hdrColor) {
 	float luminance = clamp(dot(max(hdrColor, vec3(0.0)), NOISE_LUMA),
 		0.00390625, 5.65685425);
@@ -317,6 +369,25 @@ void main() {
 	#endif
 	#endif
 
+	float contactShadow = 1.0;
+	#if CONTACT_SHADOWS == 1 && !defined(NETHER)
+	vec4 csNormSample = texture(colortex1, texcoord);
+	if (csNormSample.a > 0.5) {
+		vec3 csWorldN = noiseSafeNormalize(csNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
+		vec3 csViewN = noiseSafeNormalize(mat3(gbufferModelView) * csWorldN, vec3(0.0, 1.0, 0.0));
+		vec3 csLightDir = noiseSafeNormalize(shadowLightPosition, vec3(0.0, 1.0, 0.0));
+		float csRaw = noiseScreenSpaceContactShadow(viewPosition, csViewN, csLightDir, max(-viewPosition.z, 0.05));
+		#if !defined(END)
+		float csGate = smoothstep(0.15, 0.80, surfaceSkylight) * mix(0.40, 1.0, daylight);
+		#else
+		float csGate = 0.85;
+		#endif
+		contactShadow = mix(1.0, csRaw, csGate);
+		// Apply only to direct lit scene before SSGI, Voxel, and Hand lighting.
+		color.rgb *= contactShadow;
+	}
+	#endif
+
 	#if SSGI > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 	// Bilateral depth-aware & normal-aware upsample of spatially & temporally
 	// denoised half-resolution SSGI (written by deferred1.csh).
@@ -415,6 +486,25 @@ void main() {
 	#endif
 
 	#if DEBUG_VIEW == 1
+	float contactShadow = 1.0;
+	#if CONTACT_SHADOWS == 1 && !defined(NETHER)
+	vec4 csNormSample = texture(colortex1, texcoord);
+	if (csNormSample.a > 0.5) {
+		vec3 csWorldN = noiseSafeNormalize(csNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
+		vec3 csViewN = noiseSafeNormalize(mat3(gbufferModelView) * csWorldN, vec3(0.0, 1.0, 0.0));
+		vec3 csLightDir = noiseSafeNormalize(shadowLightPosition, vec3(0.0, 1.0, 0.0));
+		float csRaw = noiseScreenSpaceContactShadow(viewPosition, csViewN, csLightDir, max(-viewPosition.z, 0.05));
+		#if !defined(END)
+		float csGate = smoothstep(0.15, 0.80, surfaceSkylight) * mix(0.40, 1.0, daylight);
+		#else
+		float csGate = 0.85;
+		#endif
+		contactShadow = mix(1.0, csRaw, csGate);
+		// Apply only to direct lit scene before SSGI, Voxel, and Hand lighting.
+		color.rgb *= contactShadow;
+	}
+	#endif
+
 	#if SSGI > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 	color.rgb = indirectRadiance * surfaceAlbedo * (1.15 * float(SSGI_STRENGTH));
 	#else
@@ -431,6 +521,25 @@ void main() {
 	opaqueScene = noiseOpaqueExposureSource(color.rgb);
 	return;
 	#elif DEBUG_VIEW == 4
+	float contactShadow = 1.0;
+	#if CONTACT_SHADOWS == 1 && !defined(NETHER)
+	vec4 csNormSample = texture(colortex1, texcoord);
+	if (csNormSample.a > 0.5) {
+		vec3 csWorldN = noiseSafeNormalize(csNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
+		vec3 csViewN = noiseSafeNormalize(mat3(gbufferModelView) * csWorldN, vec3(0.0, 1.0, 0.0));
+		vec3 csLightDir = noiseSafeNormalize(shadowLightPosition, vec3(0.0, 1.0, 0.0));
+		float csRaw = noiseScreenSpaceContactShadow(viewPosition, csViewN, csLightDir, max(-viewPosition.z, 0.05));
+		#if !defined(END)
+		float csGate = smoothstep(0.15, 0.80, surfaceSkylight) * mix(0.40, 1.0, daylight);
+		#else
+		float csGate = 0.85;
+		#endif
+		contactShadow = mix(1.0, csRaw, csGate);
+		// Apply only to direct lit scene before SSGI, Voxel, and Hand lighting.
+		color.rgb *= contactShadow;
+	}
+	#endif
+
 	#if SSGI > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 	color.rgb = indirectRadiance;
 	#else
@@ -439,6 +548,25 @@ void main() {
 	opaqueScene = noiseOpaqueExposureSource(color.rgb);
 	return;
 	#elif DEBUG_VIEW == 5
+	float contactShadow = 1.0;
+	#if CONTACT_SHADOWS == 1 && !defined(NETHER)
+	vec4 csNormSample = texture(colortex1, texcoord);
+	if (csNormSample.a > 0.5) {
+		vec3 csWorldN = noiseSafeNormalize(csNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
+		vec3 csViewN = noiseSafeNormalize(mat3(gbufferModelView) * csWorldN, vec3(0.0, 1.0, 0.0));
+		vec3 csLightDir = noiseSafeNormalize(shadowLightPosition, vec3(0.0, 1.0, 0.0));
+		float csRaw = noiseScreenSpaceContactShadow(viewPosition, csViewN, csLightDir, max(-viewPosition.z, 0.05));
+		#if !defined(END)
+		float csGate = smoothstep(0.15, 0.80, surfaceSkylight) * mix(0.40, 1.0, daylight);
+		#else
+		float csGate = 0.85;
+		#endif
+		contactShadow = mix(1.0, csRaw, csGate);
+		// Apply only to direct lit scene before SSGI, Voxel, and Hand lighting.
+		color.rgb *= contactShadow;
+	}
+	#endif
+
 	#if SSGI > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 	color.rgb = mix(vec3(0.90, 0.15, 0.10), vec3(0.15, 0.90, 0.25), ssgiConfidence);
 	#else
@@ -645,6 +773,10 @@ void main() {
 	return;
 	#elif DEBUG_VIEW == 16
 	color.rgb = vec3(1.0 - occlusion);
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 17
+	color.rgb = vec3(contactShadow);
 	opaqueScene = noiseOpaqueExposureSource(color.rgb);
 	return;
 	#endif
