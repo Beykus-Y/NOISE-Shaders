@@ -89,9 +89,11 @@ void main() {
 	// Block light should remain visible in the sun, but must not make a whole
 	// village look self-illuminated at noon.
 	color.rgb *= mix(1.0, mix(0.54, 1.0, nightFactor), localLight);
-	vec3 sunShadow = noiseSunShadow(shadowtex0, shadowtex1, shadowcolor0,
-		shadowProjection, shadowModelView, gbufferModelViewInverse,
-		playerPosition, normal, shadowLightPosition, frameCounter);
+	vec3 sunShadow = (daylight >= 0.999 && dot(normal, shadowLightPosition) <= 0.0)
+		? vec3(0.0)
+		: noiseSunShadow(shadowtex0, shadowtex1, shadowcolor0,
+			shadowProjection, shadowModelView, gbufferModelViewInverse,
+			playerPosition, normal, shadowLightPosition, frameCounter);
 	float shadowVisibility = dot(clamp(sunShadow, vec3(0.0), vec3(1.0)), NOISE_LUMA);
 	float penumbraMask = smoothstep(0.001, 0.15, shadowVisibility)
 		* (1.0 - smoothstep(0.85, 0.999, shadowVisibility));

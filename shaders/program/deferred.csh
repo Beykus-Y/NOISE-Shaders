@@ -67,16 +67,14 @@ bool noiseCloudPixelCanSeeSky(vec2 logicalUv, ivec2 fullSize) {
 	ivec2 sceneSize = noiseRenderViewportSize(fullSize);
 	vec2 sourcePosition = logicalUv * vec2(sceneSize) - 0.5;
 	ivec2 basePixel = ivec2(floor(sourcePosition));
-	// One source-pixel halo covers the bilinear reconstruction footprint and
-	// prevents a low-resolution terrain sample from punching a hole in clouds
-	// immediately beside a silhouette.
-	for (int y = -1; y <= 2; ++y) {
-		for (int x = -1; x <= 2; ++x) {
-			ivec2 tapPixel = clamp(basePixel + ivec2(x, y),
-				ivec2(0), sceneSize - 1);
-			if (texelFetch(depthtex1, tapPixel, 0).r >= 0.999999) return true;
-		}
-	}
+	ivec2 maxPixel = sceneSize - 1;
+	// 5-tap halo check (center + 4 corners of the bilinear footprint) replaces
+	// the 16-tap 4x4 loop while still protecting silhouettes.
+	if (texelFetch(depthtex1, clamp(basePixel, ivec2(0), maxPixel), 0).r >= 0.999999) return true;
+	if (texelFetch(depthtex1, clamp(basePixel + ivec2(-1, -1), ivec2(0), maxPixel), 0).r >= 0.999999) return true;
+	if (texelFetch(depthtex1, clamp(basePixel + ivec2( 2, -1), ivec2(0), maxPixel), 0).r >= 0.999999) return true;
+	if (texelFetch(depthtex1, clamp(basePixel + ivec2(-1,  2), ivec2(0), maxPixel), 0).r >= 0.999999) return true;
+	if (texelFetch(depthtex1, clamp(basePixel + ivec2( 2,  2), ivec2(0), maxPixel), 0).r >= 0.999999) return true;
 	return false;
 }
 

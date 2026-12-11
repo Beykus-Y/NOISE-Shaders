@@ -64,9 +64,11 @@ void main() {
 	float daylight = noiseDaylight(sunPosition, gbufferModelView);
 	float nightFactor = noiseNight(daylight);
 	color.rgb *= mix(1.0, mix(0.56, 1.0, nightFactor), localLight);
-	vec3 sunShadow = noiseSunShadow(shadowtex0, shadowtex1, shadowcolor0,
-		shadowProjection, shadowModelView, gbufferModelViewInverse,
-		playerPosition, viewNormal, shadowLightPosition, frameCounter);
+	vec3 sunShadow = (daylight >= 0.999 && dot(viewNormal, shadowLightPosition) <= 0.0)
+		? vec3(0.0)
+		: noiseSunShadow(shadowtex0, shadowtex1, shadowcolor0,
+			shadowProjection, shadowModelView, gbufferModelViewInverse,
+			playerPosition, viewNormal, shadowLightPosition, frameCounter);
 	float shadowVisibility = dot(clamp(sunShadow, vec3(0.0), vec3(1.0)), NOISE_LUMA);
 	float penumbraMask = smoothstep(0.001, 0.15, shadowVisibility)
 		* (1.0 - smoothstep(0.85, 0.999, shadowVisibility));
