@@ -1,5 +1,23 @@
 # NOISE Shaders — Changelog
 
+## 0.3.0-dev (Performance Overhaul I) — 2026-12-11
+
+### Оптимизация конвейера (универсальная для AMD, NVIDIA, Intel)
+- **Voxel Lighting 2.0 (`lib/noise_voxel_lpv_pass.glsl`, `shadowcomp*.csh`, `shadow.vsh`):**
+  - Внедрено кооперативное кеширование `10×10×6` тайла в `shared` память (`8×8×4` workgroup), сокращающее глобальные 3D-выборки ~в 2.56×.
+  - В `shadow.vsh` пропущены холостые `imageAtomicMax(..., 0u)` для листвы, травы и неэммитивных неблокирующих блоков.
+- **Unified Screen-Space Compute (`deferred.csh`, `deferred1.csh`):**
+  - Объединённое чтение `depthtex1`, `colortex1`, реконструкция `viewPos`/`viewNormal` и единая временная репроекция для SSGI, Volumetrics 2.0 и GTAO.
+  - Слияние трёх 8-tap денойзеров в `deferred1.csh` в один общий 8-tap цикл.
+- **Adaptive Rendering (`lib/noise_ssgi.glsl`, `lib/noise_volumetrics.glsl`):**
+  - Адаптивное число лучей SSGI (`rayCount - 1` при стабильной истории ≥6 кадров и низкой скорости движения).
+  - Инкрементальный шаг теневой проекции в Volumetrics 2.0 вместо `mat4` в цикле, адаптивное число шагов по дальности луча (`6..volSteps`) и ранний пропуск за пределами `64³` воксельной зоны.
+- **Memory & Bandwidth (`shaders.properties`, `deferred1.fsh`, `composite2.csh`):**
+  - Буферы `noise_ao_img` и `noise_ao_history_img` переведены с `rg16f` на `rg8` (-50% трафика и памяти GTAO).
+  - В `deferred1.fsh` `colortex1` и `colortex2` читаются однократно, а 5-tap билатеральный апсемпл GTAO и SSGI объединён в один цикл.
+  - В `composite2.csh` при `!validHistory` пропускаются Catmull-Rom выборка и neighborhood-проверка.
+- Подготовлен [PERFORMANCE_AUDIT.md](PERFORMANCE_AUDIT.md) с полной картой стадий, расчётом памяти и сценариями A/B-тестирования.
+
 ## 0.3.0-dev (Hotfix: Dynamic Hand Lighting 2.0, Hand TAA & Grass Stability) — 2026-12-11
 
 ### Исправлено
