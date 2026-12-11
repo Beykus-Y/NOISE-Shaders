@@ -55,7 +55,7 @@ void main() {
 	float localLight = noiseLocalLight(lmcoord);
 	#if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 	float voxelFade = noiseVoxelGridMask(playerPosition, cameraPosition);
-	localLight *= mix(1.0, 0.12, voxelFade);
+	localLight *= mix(1.0, 0.30, voxelFade);
 	#endif
 	vec3 heldLighting = noiseHeldLighting(playerPosition, relativeEyePosition,
 		heldBlockLightValue, heldItemId, heldBlockLightValue2, heldItemId2);

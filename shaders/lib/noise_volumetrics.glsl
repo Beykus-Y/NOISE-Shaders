@@ -242,7 +242,7 @@ vec4 noiseIntegrateVolumetricLight2(
 			vec3 voxUvw = clamp(noiseVoxelWorldToUvw(worldPosition, cameraWorldPosition),
 				vec3(0.5 / NOISE_VOXEL_SIZE_F), vec3(1.0 - 0.5 / NOISE_VOXEL_SIZE_F));
 			vec3 voxLight = max(textureLod(voxelLightTex, voxUvw, 0.0).rgb, vec3(0.0));
-			float voxScatterCoeff = (density * 14.0 + 0.014) * stepLength *
+			float voxScatterCoeff = (density * 12.0 + 0.008) * stepLength *
 				voxMask * float(LIGHT_SCATTERING) * float(VOXEL_LIGHT_STRENGTH);
 			vec3 voxContribution = transmittance * voxLight * voxScatterCoeff;
 			accumulatedScattering += voxContribution;

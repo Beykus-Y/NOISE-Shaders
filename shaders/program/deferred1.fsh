@@ -328,12 +328,20 @@ void main() {
 		vec3 voxelUvw = clamp(noiseVoxelWorldToUvw(sampleWorldPos, cameraPosition),
 			vec3(0.5 / NOISE_VOXEL_SIZE_F), vec3(1.0 - 0.5 / NOISE_VOXEL_SIZE_F));
 		voxelLight = max(textureLod(noise_voxel_light_b_sampler, voxelUvw, 0.0).rgb, vec3(0.0));
+		// Fallback for off-screen / shadow-culled underground blocks where
+		// Minecraft's block light (colortex3.b) is present but the 3D voxel
+		// source around a corner was culled from the shadow pass.
+		float voxelLuma = dot(voxelLight, NOISE_LUMA);
+		float expectedBlockLight = surfaceBlockLight * surfaceBlockLight * 0.75;
+		float missingBlockLight = max(expectedBlockLight - voxelLuma, 0.0);
+		voxelLight += vec3(1.00, 0.54, 0.20) * missingBlockLight * 0.72;
+
 		vec3 voxAlbedo = texture(colortex2, texcoord).rgb;
 		float voxAo = 1.0;
 		#if AO == 1
 		voxAo = 1.0 - occlusion * 0.30;
 		#endif
-		color.rgb += voxelLight * voxAlbedo * (float(VOXEL_LIGHT_STRENGTH) * voxelGridMask * voxAo);
+		color.rgb += voxelLight * voxAlbedo * (0.78 * float(VOXEL_LIGHT_STRENGTH) * voxelGridMask * voxAo);
 	}
 	#endif
 
