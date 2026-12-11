@@ -372,7 +372,9 @@ void main() {
 	float contactShadow = 1.0;
 	#if CONTACT_SHADOWS == 1 && !defined(NETHER)
 	vec4 csNormSample = texture(colortex1, texcoord);
-	if (csNormSample.a > 0.5) {
+	// Skip self-shadowing on thin crossed-quad foliage (a == 0.75) to avoid
+	// dark stripes across grass blades while keeping contact shadows on solid blocks.
+	if (csNormSample.a > 0.88) {
 		vec3 csWorldN = noiseSafeNormalize(csNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
 		vec3 csViewN = noiseSafeNormalize(mat3(gbufferModelView) * csWorldN, vec3(0.0, 1.0, 0.0));
 		vec3 csLightDir = noiseSafeNormalize(shadowLightPosition, vec3(0.0, 1.0, 0.0));

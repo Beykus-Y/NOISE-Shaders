@@ -57,7 +57,8 @@ void main() {
 	}
 	vec3 terrainAlbedo = color.rgb;
 	vec3 worldNormalInit = noiseSafeNormalize(mat3(gbufferModelViewInverse) * noiseSafeNormalize(normal, vec3(0.0, 1.0, 0.0)), vec3(0.0, 1.0, 0.0));
-	normalData = vec4(worldNormalInit * 0.5 + 0.5, 1.0);
+	bool isFoliageMat = (blockMaterialId >= 100 && blockMaterialId <= 103);
+	normalData = vec4(worldNormalInit * 0.5 + 0.5, isFoliageMat ? 0.75 : 1.0);
 	albedoData = vec4(clamp(terrainAlbedo, vec3(0.0), vec3(1.0)), 1.0);
 	temporalShadowData = vec4(0.0, lmcoord.y, lmcoord.x, 1.0);
 	vec3 lightmapColor = texture(lightmap, lmcoord).rgb;
@@ -94,8 +95,11 @@ void main() {
 	float shadowVisibility = dot(clamp(sunShadow, vec3(0.0), vec3(1.0)), NOISE_LUMA);
 	float penumbraMask = smoothstep(0.001, 0.15, shadowVisibility)
 		* (1.0 - smoothstep(0.85, 0.999, shadowVisibility));
-	float animatedFoliage = ((blockMaterialId >= 100 && blockMaterialId <= 103) && WIND == 1)
-		? 0.45 : 0.0;
+	float animatedFoliage = 0.0;
+	#if WIND == 1
+	if (blockMaterialId == 100) animatedFoliage = 0.55;
+	else if (blockMaterialId >= 101 && blockMaterialId <= 103) animatedFoliage = 0.90;
+	#endif
 	temporalShadowData.r = max(penumbraMask, animatedFoliage);
 	color.rgb *= noiseDirectionalLightColored(normal, shadowLightPosition, daylight, sunShadow)
 		* noiseDirectionalTint(daylight);
