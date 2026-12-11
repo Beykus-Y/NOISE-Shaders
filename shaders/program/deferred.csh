@@ -6,8 +6,9 @@ uniform sampler2D colortex4;
 #include "/lib/noise_options.glsl"
 #include "/lib/noise_render_scale.glsl"
 #include "/lib/noise_clouds.glsl"
+#include "/lib/noise_ssgi.glsl"
 
-#if CLOUD_QUALITY > 0 && CLOUD_RESOLUTION == 0 && !defined(NETHER) && !defined(END)
+#if (CLOUD_QUALITY > 0 && CLOUD_RESOLUTION == 0 && !defined(NETHER) && !defined(END)) || SSGI > 0
 const vec2 workGroupsRender = vec2(0.5, 0.5);
 #else
 // Other dimensions never sample the cloud image. Keep the program valid while
@@ -16,11 +17,19 @@ const ivec3 workGroups = ivec3(1, 1, 1);
 #endif
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
+uniform sampler2D colortex0;
+uniform sampler2D colortex1;
 uniform sampler2D depthtex1;
+uniform sampler2D noise_ssgi_history_sampler;
+uniform sampler2D noise_ssgi_depth_sampler;
+uniform mat4 gbufferProjection;
 uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferModelViewInverse;
 uniform mat4 gbufferModelView;
+uniform mat4 gbufferPreviousProjection;
+uniform mat4 gbufferPreviousModelView;
 uniform vec3 cameraPosition;
+uniform vec3 previousCameraPosition;
 uniform vec3 sunPosition;
 uniform float rainStrength;
 uniform float frameTimeCounter;
@@ -29,6 +38,7 @@ uniform float viewWidth;
 uniform float viewHeight;
 
 layout(rgba16f) writeonly uniform image2D noise_cloud_img;
+layout(rgba16f) writeonly uniform image2D noise_ssgi_img;
 
 vec3 noiseCloudProjectAndDivide(mat4 projectionMatrix, vec3 position) {
 	vec4 homogeneousPosition = projectionMatrix * vec4(position, 1.0);
@@ -56,36 +66,86 @@ bool noiseCloudPixelCanSeeSky(vec2 logicalUv, ivec2 fullSize) {
 }
 
 void main() {
-	#if CLOUD_QUALITY == 0 || CLOUD_RESOLUTION != 0
-	return;
-	#else
-	ivec2 cloudPixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 halfPixel = ivec2(gl_GlobalInvocationID.xy);
+	vec2 fullSize = vec2(viewWidth, viewHeight);
+
+	#if CLOUD_QUALITY > 0 && CLOUD_RESOLUTION == 0 && !defined(NETHER) && !defined(END)
 	ivec2 cloudSize = imageSize(noise_cloud_img);
-	if (any(greaterThanEqual(cloudPixel, cloudSize))) return;
-	#if defined(NETHER) || defined(END)
-	imageStore(noise_cloud_img, cloudPixel, vec4(0.0));
-	return;
+	if (all(lessThan(halfPixel, cloudSize))) {
+		ivec2 fullSizeI = ivec2(viewWidth, viewHeight);
+		vec2 cloudLogicalUv = (vec2(halfPixel) + 0.5) / vec2(cloudSize);
+		if (!noiseCloudPixelCanSeeSky(cloudLogicalUv, fullSizeI)) {
+			imageStore(noise_cloud_img, halfPixel, vec4(0.0));
+		} else {
+			vec3 skyViewDirection = normalize(noiseCloudProjectAndDivide(
+				gbufferProjectionInverse, vec3(cloudLogicalUv, 1.0) * 2.0 - 1.0));
+			vec3 skyWorldDirection = normalize(mat3(gbufferModelViewInverse) * skyViewDirection);
+			vec3 sunWorldDirection = normalize(mat3(gbufferModelViewInverse) * sunPosition);
+			float skyDaylight = noiseDaylight(sunPosition, gbufferModelView);
+			vec4 cloudLayer = noiseCloudLayer(skyWorldDirection, cameraPosition,
+				sunWorldDirection, skyDaylight, rainStrength, frameTimeCounter,
+				vec2(halfPixel) + 0.5, frameCounter, false);
+			imageStore(noise_cloud_img, halfPixel,
+				vec4(cloudLayer.rgb * cloudLayer.a, cloudLayer.a));
+		}
+	}
 	#endif
 
-	ivec2 fullSize = ivec2(viewWidth, viewHeight);
-	vec2 logicalUv = (vec2(cloudPixel) + 0.5) / vec2(cloudSize);
-	if (!noiseCloudPixelCanSeeSky(logicalUv, fullSize)) {
-		imageStore(noise_cloud_img, cloudPixel, vec4(0.0));
-		return;
-	}
+	#if SSGI > 0
+	ivec2 ssgiSize = imageSize(noise_ssgi_img);
+	if (all(lessThan(halfPixel, ssgiSize))) {
+		vec2 renderScale = noiseRenderScale2(fullSize);
+		vec2 fullPixelSize = 1.0 / fullSize;
+		vec2 logicalUv = (vec2(halfPixel) + 0.5) / vec2(ssgiSize);
+		vec2 physicalUv = clamp(logicalUv * renderScale,
+			fullPixelSize * 0.5, renderScale - fullPixelSize * 0.5);
 
-	vec3 skyViewDirection = normalize(noiseCloudProjectAndDivide(
-		gbufferProjectionInverse, vec3(logicalUv, 1.0) * 2.0 - 1.0));
-	vec3 skyWorldDirection = normalize(mat3(gbufferModelViewInverse) * skyViewDirection);
-	vec3 sunWorldDirection = normalize(mat3(gbufferModelViewInverse) * sunPosition);
-	float skyDaylight = noiseDaylight(sunPosition, gbufferModelView);
-	vec4 cloudLayer = noiseCloudLayer(skyWorldDirection, cameraPosition,
-		sunWorldDirection, skyDaylight, rainStrength, frameTimeCounter,
-		vec2(cloudPixel) + 0.5, frameCounter, false);
-	// The reduced buffer must be filtered in premultiplied-alpha space.
-	// Storing straight RGB made interpolation attenuate colour and opacity twice
-	// at silhouettes, producing dark, blocky cloud edges.
-	imageStore(noise_cloud_img, cloudPixel,
-		vec4(cloudLayer.rgb * cloudLayer.a, cloudLayer.a));
+		float centerDepth = textureLod(depthtex1, physicalUv, 0.0).r;
+		if (centerDepth >= 0.9999) {
+			imageStore(noise_ssgi_img, halfPixel, vec4(0.0));
+			return;
+		}
+
+		vec3 rawGi = noiseTraceSsgi(colortex0, colortex1, depthtex1,
+			gbufferProjection, gbufferProjectionInverse, gbufferModelView,
+			logicalUv, vec2(halfPixel) + 0.5, fullSize, renderScale, frameCounter);
+
+		// Temporal reprojection for half-resolution SSGI.
+		vec3 viewPos = noiseSsgiReconstructViewPos(gbufferProjectionInverse, logicalUv, centerDepth);
+		vec3 absolutePos = (gbufferModelViewInverse * vec4(viewPos, 1.0)).xyz + cameraPosition;
+		vec4 prevClip = gbufferPreviousProjection * gbufferPreviousModelView *
+			vec4(absolutePos - previousCameraPosition, 1.0);
+
+		bool validHistory = prevClip.w > 1e-5 && frameCounter > 1;
+		vec3 prevNdc = prevClip.xyz / max(abs(prevClip.w), 1e-6);
+		vec2 historyUv = prevNdc.xy * 0.5 + 0.5;
+		vec2 halfTexel = 0.5 / vec2(ssgiSize);
+		validHistory = validHistory && all(greaterThan(historyUv, halfTexel));
+		validHistory = validHistory && all(lessThan(historyUv, vec2(1.0) - halfTexel));
+		validHistory = validHistory && length(cameraPosition - previousCameraPosition) < 8.0;
+		float projDelta = length(gbufferProjection[0] - gbufferPreviousProjection[0])
+			+ length(gbufferProjection[1] - gbufferPreviousProjection[1])
+			+ length(gbufferProjection[2] - gbufferPreviousProjection[2]);
+		validHistory = validHistory && projDelta < 1e-5;
+
+		vec2 safeHistoryUv = clamp(historyUv, halfTexel, vec2(1.0) - halfTexel);
+		vec4 historySample = textureLod(noise_ssgi_history_sampler, safeHistoryUv, 0.0);
+		float prevDepth = textureLod(noise_ssgi_depth_sampler, safeHistoryUv, 0.0).r;
+		float prevLinearZ = noiseSsgiLinearDepth(gbufferProjectionInverse, prevDepth);
+		float expectedPrevLinearZ = noiseSsgiLinearDepth(gbufferProjectionInverse, prevNdc.z * 0.5 + 0.5);
+		float disocclusionTol = 0.12 + expectedPrevLinearZ * 0.045;
+		validHistory = validHistory && prevDepth < 0.9999 &&
+			abs(prevLinearZ - expectedPrevLinearZ) < disocclusionTol;
+
+		float motion = length(historyUv - logicalUv);
+		float motionConfidence = 1.0 - smoothstep(0.004, 0.075, motion);
+		float prevSamples = clamp(historySample.a * 16.0, 0.0, 12.0);
+		float retainedSamples = validHistory ? min(prevSamples * motionConfidence, 11.0) : 0.0;
+		float totalSamples = retainedSamples + 1.0;
+		float historyWeight = retainedSamples / totalSamples;
+		vec3 accumulatedGi = mix(rawGi, max(historySample.rgb, vec3(0.0)), historyWeight);
+		imageStore(noise_ssgi_img, halfPixel,
+			vec4(accumulatedGi, clamp(totalSamples / 16.0, 0.0, 1.0)));
+	}
 	#endif
 }

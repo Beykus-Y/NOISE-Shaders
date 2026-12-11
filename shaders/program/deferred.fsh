@@ -1,5 +1,7 @@
 
 uniform sampler2D colortex0;
+uniform sampler2D colortex1;
+uniform sampler2D colortex2;
 uniform sampler2D depthtex1;
 uniform sampler2D noisetex;
 uniform sampler2D colortex3;
@@ -7,6 +9,7 @@ uniform sampler2D colortex4;
 #define noiseCloudHeightMap colortex4
 #if defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 uniform sampler2D noise_cloud_sampler;
+uniform sampler2D noise_ssgi_sampler;
 #endif
 
 uniform mat4 gbufferProjectionInverse;
@@ -219,6 +222,58 @@ void main() {
 	#else
 	color.rgb *= 1.0 - occlusion * mix(0.24, 0.44, daylight);
 	#endif
+	#endif
+
+	#if SSGI > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	// Bilateral depth-aware & normal-aware upsample of half-resolution SSGI.
+	vec4 centerNormSample = texture(colortex1, texcoord);
+	if (centerNormSample.a > 0.5) {
+		vec3 centerWorldNormal = noiseSafeNormalize(centerNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
+		vec3 surfaceAlbedo = texture(colortex2, texcoord).rgb;
+		float centerZ = max(-viewPosition.z, 0.05);
+		ivec2 ssgiSize = textureSize(noise_ssgi_sampler, 0);
+		vec2 ssgiTexel = 1.0 / vec2(ssgiSize);
+		vec2 ssgiFullSize = vec2(viewWidth, viewHeight);
+		vec2 ssgiRenderScale = noiseRenderScale2(ssgiFullSize);
+		vec2 ssgiPixelSize = 1.0 / ssgiFullSize;
+		vec2 minPhys = ssgiPixelSize * 0.5;
+		vec2 maxPhys = ssgiRenderScale - ssgiPixelSize * 0.5;
+
+		vec2 ssgiOffsets[5] = vec2[5](
+			vec2(0.0, 0.0),
+			vec2(-ssgiTexel.x, 0.0), vec2(ssgiTexel.x, 0.0),
+			vec2(0.0, -ssgiTexel.y), vec2(0.0, ssgiTexel.y)
+		);
+		vec3 ssgiAccum = vec3(0.0);
+		float ssgiWeightSum = 0.0;
+		for (int i = 0; i < 5; ++i) {
+			vec2 tapLogUv = clamp(logicalTexcoord + ssgiOffsets[i],
+				ssgiTexel * 0.5, vec2(1.0) - ssgiTexel * 0.5);
+			vec2 tapPhysUv = clamp(tapLogUv * ssgiRenderScale, minPhys, maxPhys);
+			float tapDepth = textureLod(depthtex1, tapPhysUv, 0.0).r;
+			if (tapDepth >= 0.9999) continue;
+			vec4 tapNorm = textureLod(colortex1, tapPhysUv, 0.0);
+			if (tapNorm.a < 0.5) continue;
+			vec3 tapWorldNormal = noiseSafeNormalize(tapNorm.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
+			float normW = pow(max(dot(centerWorldNormal, tapWorldNormal), 0.0), 6.0);
+			float tapZ = noiseFastLinearDepth(tapDepth);
+			float depthRel = abs(centerZ - tapZ) / max(centerZ * 0.08, 0.10);
+			float depthW = exp(-depthRel * depthRel);
+			float w = (i == 0 ? 1.0 : 0.7) * normW * depthW;
+			ssgiAccum += textureLod(noise_ssgi_sampler, tapLogUv, 0.0).rgb * w;
+			ssgiWeightSum += w;
+		}
+		vec3 indirectRadiance = ssgiWeightSum > 1e-4
+			? ssgiAccum / ssgiWeightSum
+			: textureLod(noise_ssgi_sampler, clamp(logicalTexcoord, ssgiTexel * 0.5, vec2(1.0) - ssgiTexel * 0.5), 0.0).rgb;
+		// Multiply by surface albedo for physically grounded color bleeding, and
+		// apply subtle AO attenuation without double-darkening direct light.
+		float indirectAo = 1.0;
+		#if AO == 1
+		indirectAo = 1.0 - occlusion * 0.30;
+		#endif
+		color.rgb += indirectRadiance * surfaceAlbedo * (0.48 * float(SSGI_STRENGTH) * indirectAo);
+	}
 	#endif
 
 	#ifdef NETHER
