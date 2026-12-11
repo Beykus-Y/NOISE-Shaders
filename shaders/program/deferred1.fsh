@@ -3,6 +3,7 @@ uniform sampler2D colortex0;
 uniform sampler2D colortex1;
 uniform sampler2D colortex2;
 uniform sampler2D depthtex1;
+uniform sampler2D depthtex2;
 uniform sampler2D noisetex;
 uniform sampler2D colortex3;
 uniform sampler2D colortex4;
@@ -264,6 +265,17 @@ void main() {
 		opaqueScene = noiseOpaqueExposureSource(color.rgb);
 		return;
 		#endif
+	}
+
+	// First-person hand and held items are already shaded in gbuffers_hand and
+	// do not write world normals (colortex1) or surface albedo (colortex2).
+	// Running deferred lighting on them reads stale background terrain G-buffers
+	// and projects background albedo onto the held item.
+	float preHandDepth = texture(depthtex2, texcoord).r;
+	float handMaskAlpha = texture(colortex3, texcoord).a;
+	if (depth + 1e-6 < preHandDepth || handMaskAlpha < 0.5) {
+		opaqueScene = noiseOpaqueExposureSource(color.rgb);
+		return;
 	}
 
 	vec3 ndcPosition = vec3(logicalTexcoord, depth) * 2.0 - 1.0;
