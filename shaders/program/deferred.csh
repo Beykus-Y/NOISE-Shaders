@@ -115,8 +115,7 @@ void main() {
 		float centerDepth = textureLod(depthtex1, physicalUv, 0.0).r;
 		if (centerDepth >= 0.9999) {
 			imageStore(noise_ssgi_img, halfPixel, vec4(0.0));
-			return;
-		}
+		} else {
 
 		vec4 ssgiTrace = noiseTraceSsgi(colortex0, colortex1, depthtex1,
 			gbufferProjection, gbufferProjectionInverse, gbufferModelView,
@@ -163,6 +162,7 @@ void main() {
 		vec3 accumulatedGi = mix(rawGi, max(historySample.rgb, vec3(0.0)), historyWeight);
 		imageStore(noise_ssgi_img, halfPixel,
 			vec4(accumulatedGi, clamp(totalSamples / 16.0, 0.0, 1.0)));
+		}
 	}
 	#endif
 

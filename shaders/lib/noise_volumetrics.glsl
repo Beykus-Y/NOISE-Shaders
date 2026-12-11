@@ -116,8 +116,11 @@ vec3 noiseVolumetricShadow(
 	vec2 stochasticOffset = vec2(cos(randomAngle), sin(randomAngle)) *
 		texelSize * mix(0.25, 1.10, randomValue);
 	float receiverDepth = shadowPosition.z - 0.000055;
-	return noiseShadowTransmission(shadowMapAll, shadowMapOpaque,
+	vec3 shadowTrans = noiseShadowTransmission(shadowMapAll, shadowMapOpaque,
 		shadowColorMap, shadowPosition.xy + stochasticOffset, receiverDepth);
+	float mapEdge = min(min(shadowPosition.x, 1.0 - shadowPosition.x),
+		min(shadowPosition.y, 1.0 - shadowPosition.y));
+	return mix(vec3(1.0), shadowTrans, smoothstep(0.005, 0.045, mapEdge));
 	#endif
 }
 
