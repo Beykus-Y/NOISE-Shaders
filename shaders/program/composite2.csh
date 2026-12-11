@@ -83,7 +83,9 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 	// world-space motion vectors; exclude them from TAA to prevent translucency
 	// and ghosting over background terrain.
 	float preHandDepth = texelFetch(depthtex2, sourcePixel, 0).r;
-	if (currentDepth + 1e-6 < preHandDepth) {
+	vec2 sourceUvCheck = (vec2(sourcePixel) + 0.5) / vec2(outputSize);
+	float handMaskAlpha = texture(colortex3, sourceUvCheck).a;
+	if (currentDepth + 1e-6 < preHandDepth || handMaskAlpha < 0.5) {
 		return vec4(currentColor, encodedCount);
 	}
 	bool skyPixel = currentDepth >= 0.999999;

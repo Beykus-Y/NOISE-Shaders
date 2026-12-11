@@ -37,7 +37,8 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 	// the temporal result itself lives on a fixed logical pixel grid. Applying
 	// jitter again during reconstruction makes history coordinates oscillate.
 	float preHandDepth = texture(depthtex2, physicalUv).r;
-	if (currentDepth + 1e-6 < preHandDepth) {
+	float handMaskAlpha = texture(colortex3, physicalUv).a;
+	if (currentDepth + 1e-6 < preHandDepth || handMaskAlpha < 0.5) {
 		return vec4(currentColor, noiseTemporalEncodeSamples(1.0));
 	}
 	bool skyPixel = currentDepth >= 0.999999;
