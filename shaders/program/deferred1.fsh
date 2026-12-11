@@ -11,6 +11,7 @@ uniform sampler2D colortex4;
 uniform sampler2D noise_cloud_sampler;
 uniform sampler2D noise_ssgi_history_sampler;
 uniform sampler2D noise_vol_history_sampler;
+uniform sampler2D noise_ao_history_sampler;
 uniform usampler3D noise_voxel_geo_sampler;
 uniform sampler3D noise_voxel_light_b_sampler;
 #endif
@@ -231,10 +232,55 @@ void main() {
 	surfaceBlockLight = surfaceLightMetadata.y;
 	#endif
 
-	#if AO == 1
-	// Distance-aware linear-depth screen-space AO: scales sampling radius in
-	// world space, prevents self-occlusion on flat slopes, and clamps taps to
-	// the active render viewport.
+	float occlusion = 0.0;
+	#if AO == 2 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	// Bilateral depth-aware & normal-aware upsample of half-resolution GTAO.
+	vec4 aoCenterNormS = texture(colortex1, texcoord);
+	if (aoCenterNormS.a > 0.5) {
+		vec3 aoCenterN = noiseSafeNormalize(aoCenterNormS.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
+		float aoCenterZ = max(-viewPosition.z, 0.05);
+		ivec2 aoSize = textureSize(noise_ao_history_sampler, 0);
+		vec2 aoTexel = 1.0 / vec2(aoSize);
+		vec2 aoFullSize = vec2(viewWidth, viewHeight);
+		vec2 aoRenderScale = noiseRenderScale2(aoFullSize);
+		vec2 aoPixel = 1.0 / aoFullSize;
+		vec2 minPhys = aoPixel * 0.5;
+		vec2 maxPhys = aoRenderScale - aoPixel * 0.5;
+		vec2 aoOffsets[5] = vec2[5](
+			vec2(0.0, 0.0),
+			vec2(-aoTexel.x, 0.0), vec2(aoTexel.x, 0.0),
+			vec2(0.0, -aoTexel.y), vec2(0.0, aoTexel.y)
+		);
+		float aoSum = 0.0;
+		float aoW = 0.0;
+		for (int i = 0; i < 5; ++i) {
+			vec2 tapLogUv = clamp(logicalTexcoord + aoOffsets[i], aoTexel * 0.5, vec2(1.0) - aoTexel * 0.5);
+			vec2 tapPhysUv = clamp(tapLogUv * aoRenderScale, minPhys, maxPhys);
+			float tapD = textureLod(depthtex1, tapPhysUv, 0.0).r;
+			if (tapD >= 0.9999) continue;
+			vec4 tapN = textureLod(colortex1, tapPhysUv, 0.0);
+			if (tapN.a < 0.5) continue;
+			vec3 tapWorldN = noiseSafeNormalize(tapN.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
+			float nW = pow(max(dot(aoCenterN, tapWorldN), 0.0), 6.0);
+			float tapZ = noiseFastLinearDepth(tapD);
+			float dRel = abs(aoCenterZ - tapZ) / max(aoCenterZ * 0.08, 0.10);
+			float w = (i == 0 ? 1.0 : 0.7) * nW * exp(-dRel * dRel);
+			aoSum += textureLod(noise_ao_history_sampler, tapLogUv, 0.0).r * w;
+			aoW += w;
+		}
+		float gtaoVis = aoW > 1e-4 ? (aoSum / aoW) : textureLod(noise_ao_history_sampler,
+			clamp(logicalTexcoord, aoTexel * 0.5, vec2(1.0) - aoTexel * 0.5), 0.0).r;
+		occlusion = clamp(1.0 - gtaoVis, 0.0, 1.0);
+	}
+	#ifdef NETHER
+	color.rgb *= 1.0 - occlusion * 0.42;
+	#elif defined(END)
+	color.rgb *= 1.0 - occlusion * 0.36;
+	#else
+	color.rgb *= 1.0 - occlusion * mix(0.28, 0.48, daylight);
+	#endif
+	#elif AO >= 1
+	// Distance-aware linear-depth screen-space AO (Fast SSAO / OptiFine fallback).
 	vec2 viewSize = vec2(viewWidth, viewHeight);
 	vec2 pixel = 1.0 / viewSize;
 	vec2 renderScale = noiseRenderScale2(viewSize);
@@ -249,7 +295,6 @@ void main() {
 	vec2 aoPerp = vec2(-aoAxis.y, aoAxis.x);
 	vec2 aoDirs[4] = vec2[4](aoAxis, -aoAxis, aoPerp, -aoPerp);
 	float aoBias = 0.04 + centerLinearDepth * 0.004;
-	float occlusion = 0.0;
 	for (int i = 0; i < 4; ++i) {
 		vec2 tapUv = clamp(texcoord + aoDirs[i] * aoRadius,
 			pixel * 0.5, renderScale - pixel * 0.5);
@@ -320,7 +365,7 @@ void main() {
 			? ssgiAccum / ssgiWeightSum
 			: textureLod(noise_ssgi_history_sampler, clamp(logicalTexcoord, ssgiTexel * 0.5, vec2(1.0) - ssgiTexel * 0.5), 0.0).rgb;
 		float indirectAo = 1.0;
-		#if AO == 1
+		#if AO >= 1
 		indirectAo = 1.0 - occlusion * 0.25;
 		#endif
 		color.rgb += indirectRadiance * surfaceAlbedo * (1.15 * float(SSGI_STRENGTH) * indirectAo);
@@ -342,7 +387,7 @@ void main() {
 
 		vec3 voxAlbedo = texture(colortex2, texcoord).rgb;
 		float voxAo = 1.0;
-		#if AO == 1
+		#if AO >= 1
 		voxAo = 1.0 - occlusion * 0.30;
 		#endif
 		color.rgb += voxelLight * voxAlbedo * (0.78 * float(VOXEL_LIGHT_STRENGTH) * voxelGridMask * voxAo);
@@ -363,7 +408,7 @@ void main() {
 		depthtex1, handFullSize, handRenderScale,
 		heldBlockLightValue, heldItemId, heldBlockLightValue2, heldItemId2);
 	float handAo = 1.0;
-	#if AO == 1
+	#if AO >= 1
 	handAo = 1.0 - occlusion * 0.25;
 	#endif
 	color.rgb += handLight2 * handAlbedo * handAo;
@@ -562,7 +607,7 @@ void main() {
 		depthtex1, handFullSize, handRenderScale,
 		heldBlockLightValue, heldItemId, heldBlockLightValue2, heldItemId2);
 	float handAo = 1.0;
-	#if AO == 1
+	#if AO >= 1
 	handAo = 1.0 - occlusion * 0.25;
 	#endif
 	color.rgb += handLight2 * handAlbedo * handAo;
@@ -596,6 +641,10 @@ void main() {
 	#else
 	color.rgb = vec3(0.0);
 	#endif
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 16
+	color.rgb = vec3(1.0 - occlusion);
 	opaqueScene = noiseOpaqueExposureSource(color.rgb);
 	return;
 	#endif

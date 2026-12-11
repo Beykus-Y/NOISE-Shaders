@@ -7,10 +7,11 @@ uniform sampler2D colortex4;
 #include "/lib/noise_render_scale.glsl"
 #include "/lib/noise_clouds.glsl"
 #include "/lib/noise_ssgi.glsl"
+#include "/lib/noise_gtao.glsl"
 #include "/lib/dimensions/noise_nether.glsl"
 #include "/lib/noise_volumetrics.glsl"
 
-#if (CLOUD_QUALITY > 0 && CLOUD_RESOLUTION == 0 && !defined(NETHER) && !defined(END)) || SSGI > 0 || VOLUMETRICS >= 2
+#if (CLOUD_QUALITY > 0 && CLOUD_RESOLUTION == 0 && !defined(NETHER) && !defined(END)) || SSGI > 0 || VOLUMETRICS >= 2 || AO == 2
 const vec2 workGroupsRender = vec2(0.5, 0.5);
 #else
 // Other dimensions never sample the cloud image. Keep the program valid while
@@ -25,6 +26,7 @@ uniform sampler2D depthtex1;
 uniform sampler2D noise_ssgi_history_sampler;
 uniform sampler2D noise_ssgi_depth_sampler;
 uniform sampler2D noise_vol_history_sampler;
+uniform sampler2D noise_ao_history_sampler;
 uniform sampler2D shadowtex0;
 uniform sampler2D shadowtex1;
 uniform sampler2D shadowcolor0;
@@ -51,6 +53,7 @@ uniform float viewHeight;
 layout(rgba16f) writeonly uniform image2D noise_cloud_img;
 layout(rgba16f) writeonly uniform image2D noise_ssgi_img;
 layout(rgba16f) writeonly uniform image2D noise_vol_img;
+layout(rg16f) writeonly uniform image2D noise_ao_img;
 
 vec3 noiseCloudProjectAndDivide(mat4 projectionMatrix, vec3 position) {
 	vec4 homogeneousPosition = projectionMatrix * vec4(position, 1.0);
@@ -237,6 +240,58 @@ void main() {
 		#endif
 
 		imageStore(noise_vol_img, halfPixel, volResult);
+	}
+	#endif
+
+	#if AO == 2
+	ivec2 aoSize = imageSize(noise_ao_img);
+	if (all(lessThan(halfPixel, aoSize))) {
+		vec2 aoRenderScale = noiseRenderScale2(fullSize);
+		vec2 aoFullPixel = 1.0 / fullSize;
+		vec2 aoLogicalUv = (vec2(halfPixel) + 0.5) / vec2(aoSize);
+		vec2 aoPhysicalUv = clamp(aoLogicalUv * aoRenderScale,
+			aoFullPixel * 0.5, aoRenderScale - aoFullPixel * 0.5);
+		float aoDepth = textureLod(depthtex1, aoPhysicalUv, 0.0).r;
+		if (aoDepth >= 0.9999) {
+			imageStore(noise_ao_img, halfPixel, vec4(1.0, 0.0, 0.0, 1.0));
+		} else {
+			float rawAoVis = noiseComputeGtao(depthtex1, colortex1,
+				gbufferProjection, gbufferProjectionInverse, gbufferModelView,
+				aoLogicalUv, vec2(halfPixel) + 0.5, fullSize, aoRenderScale, frameCounter);
+
+			vec3 aoViewPos = noiseSsgiReconstructViewPos(gbufferProjectionInverse, aoLogicalUv, aoDepth);
+			vec3 aoAbsPos = (gbufferModelViewInverse * vec4(aoViewPos, 1.0)).xyz + cameraPosition;
+			vec4 aoPrevClip = gbufferPreviousProjection * gbufferPreviousModelView *
+				vec4(aoAbsPos - previousCameraPosition, 1.0);
+			bool validAoHist = aoPrevClip.w > 1e-5 && frameCounter > 1;
+			vec3 aoPrevNdc = aoPrevClip.xyz / max(abs(aoPrevClip.w), 1e-6);
+			vec2 aoHistUv = aoPrevNdc.xy * 0.5 + 0.5;
+			vec2 aoHalfTexel = 0.5 / vec2(aoSize);
+			validAoHist = validAoHist && all(greaterThan(aoHistUv, aoHalfTexel));
+			validAoHist = validAoHist && all(lessThan(aoHistUv, vec2(1.0) - aoHalfTexel));
+			validAoHist = validAoHist && length(cameraPosition - previousCameraPosition) < 8.0;
+			float aoProjDelta = length(gbufferProjection[0] - gbufferPreviousProjection[0])
+				+ length(gbufferProjection[1] - gbufferPreviousProjection[1])
+				+ length(gbufferProjection[2] - gbufferPreviousProjection[2]);
+			validAoHist = validAoHist && aoProjDelta < 1e-5;
+
+			vec2 safeAoHistUv = clamp(aoHistUv, aoHalfTexel, vec2(1.0) - aoHalfTexel);
+			float prevAoDepth = textureLod(noise_ssgi_depth_sampler, safeAoHistUv, 0.0).r;
+			float prevAoZ = noiseSsgiLinearDepth(gbufferProjectionInverse, prevAoDepth);
+			float expAoZ = noiseSsgiLinearDepth(gbufferProjectionInverse, aoPrevNdc.z * 0.5 + 0.5);
+			validAoHist = validAoHist && prevAoDepth < 0.9999 &&
+				abs(prevAoZ - expAoZ) < (0.08 + expAoZ * 0.035);
+
+			vec2 aoHist = textureLod(noise_ao_history_sampler, safeAoHistUv, 0.0).rg;
+			float aoMotion = length(aoHistUv - aoLogicalUv);
+			float aoMotionConf = 1.0 - smoothstep(0.004, 0.075, aoMotion);
+			float prevAoSamples = clamp(aoHist.g * 16.0, 0.0, 8.0);
+			float retainedAo = validAoHist ? min(prevAoSamples * aoMotionConf, 7.0) : 0.0;
+			float totalAo = retainedAo + 1.0;
+			float aoWeight = retainedAo / totalAo;
+			float accumAo = mix(rawAoVis, clamp(aoHist.r, 0.0, 1.0), aoWeight);
+			imageStore(noise_ao_img, halfPixel, vec4(accumAo, clamp(totalAo / 16.0, 0.0, 1.0), 0.0, 1.0));
+		}
 	}
 	#endif
 }

@@ -1,5 +1,13 @@
 # NOISE Shaders — Changelog
 
+## 0.3.0-dev (Milestone 6: Ground Truth Ambient Occlusion — GTAO) — 2026-12-11
+
+### Окружающее затенение (GTAO)
+- Реализован `lib/noise_gtao.glsl`: горизонтный анализ в view-space по мировым нормалям (`colortex1`) и линейной глубине (`depthtex1`) в половинном разрешении (`0.5 × 0.5`).
+- Временная репроекция в `deferred.csh` (до 8 кадров с проверкой disocclusion по `noise_ssgi_depth_sampler`) → 8-соседний depth+normal bilateral-денойзер в `deferred1.csh` → 5-tap билатеральный апсемпл в `deferred1.fsh`.
+- Прежний линейный `Fast SSAO` (`AO = 1`) сохранён для бюджетных профилей (`MEDIUM`), OptiFine fallback и сравнения; `BALANCED`/`HIGH`/`ULTRA` используют `AO = 2` (GTAO).
+- Добавлена диагностика `DEBUG_VIEW = 16` (Окружающее затенение AO/GTAO).
+
 ## 0.3.0-dev (Milestone 5: Dynamic Hand Lighting 2.0) — 2026-12-11
 
 ### Динамическое освещение в руках
