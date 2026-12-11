@@ -74,7 +74,10 @@ void main() {
 	lightFlicker += sin(worldPosition.x * 1.21 - worldPosition.z * 0.37 + frameTimeCounter * 13.0) * 0.5;
 	vec3 heldLighting = noiseHeldLighting(playerPosition, relativeEyePosition,
 		heldBlockLightValue, heldItemId, heldBlockLightValue2, heldItemId2);
-	color.rgb = noiseApplyLightmap(color.rgb, lightmapColor, localLight, heldLighting);
+	// Dynamic Hand Lighting 2.0 is applied post-directional-shadow in deferred1.fsh
+	// so night moon shadows never crush held torch brightness. Keep heldLighting
+	// here for caveIsolation so held-lit caves do not get darkened.
+	color.rgb = noiseApplyLightmap(color.rgb, lightmapColor, localLight, vec3(0.0));
 	color.rgb *= 1.0 + lightFlicker * 0.035 * localLight;
 
 	// Sun and moon both provide a view-space light direction. This restores

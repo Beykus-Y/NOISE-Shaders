@@ -15,6 +15,7 @@ uniform usampler3D noise_voxel_geo_sampler;
 uniform sampler3D noise_voxel_light_b_sampler;
 #endif
 
+uniform mat4 gbufferProjection;
 uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferModelViewInverse;
 uniform float far;
@@ -28,6 +29,15 @@ uniform float viewHeight;
 uniform vec3 sunPosition;
 uniform mat4 gbufferModelView;
 uniform vec3 shadowLightPosition;
+uniform int heldBlockLightValue;
+uniform int heldItemId;
+uniform int heldBlockLightValue2;
+uniform int heldItemId2;
+#ifdef IS_IRIS
+uniform vec3 relativeEyePosition;
+#else
+const vec3 relativeEyePosition = vec3(0.0);
+#endif
 uniform sampler2D shadowtex0;
 uniform sampler2D shadowtex1;
 uniform sampler2D shadowcolor0;
@@ -43,6 +53,7 @@ in vec2 texcoord;
 #include "/lib/dimensions/noise_end.glsl"
 #include "/lib/noise_render_scale.glsl"
 #include "/lib/noise_voxel_lights.glsl"
+#include "/lib/noise_hand_light.glsl"
 #if VOLUMETRICS >= 2 || DEBUG_VIEW == 13
 #include "/lib/noise_volumetrics.glsl"
 #endif
@@ -338,6 +349,26 @@ void main() {
 	}
 	#endif
 
+	#if HAND_LIGHT > 0
+	vec4 handNormSample = texture(colortex1, texcoord);
+	vec3 handWorldNormal = handNormSample.a > 0.5
+		? noiseSafeNormalize(handNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0))
+		: vec3(0.0, 1.0, 0.0);
+	vec3 handAlbedo = texture(colortex2, texcoord).rgb;
+	vec2 handFullSize = vec2(viewWidth, viewHeight);
+	vec2 handRenderScale = noiseRenderScale2(handFullSize);
+	vec3 handLight2 = noiseEvaluateHandLighting2(
+		playerPosition, handWorldNormal, viewPosition, relativeEyePosition,
+		gbufferModelView, gbufferModelViewInverse, gbufferProjection, gbufferProjectionInverse,
+		depthtex1, handFullSize, handRenderScale,
+		heldBlockLightValue, heldItemId, heldBlockLightValue2, heldItemId2);
+	float handAo = 1.0;
+	#if AO == 1
+	handAo = 1.0 - occlusion * 0.25;
+	#endif
+	color.rgb += handLight2 * handAlbedo * handAo;
+	#endif
+
 	#if DEBUG_VIEW == 1
 	#if SSGI > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 	color.rgb = indirectRadiance * surfaceAlbedo * (1.15 * float(SSGI_STRENGTH));
@@ -517,6 +548,26 @@ void main() {
 	color.rgb += vol2Sample.rgb;
 	#endif
 
+	#if HAND_LIGHT > 0
+	vec4 handNormSample = texture(colortex1, texcoord);
+	vec3 handWorldNormal = handNormSample.a > 0.5
+		? noiseSafeNormalize(handNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0))
+		: vec3(0.0, 1.0, 0.0);
+	vec3 handAlbedo = texture(colortex2, texcoord).rgb;
+	vec2 handFullSize = vec2(viewWidth, viewHeight);
+	vec2 handRenderScale = noiseRenderScale2(handFullSize);
+	vec3 handLight2 = noiseEvaluateHandLighting2(
+		playerPosition, handWorldNormal, viewPosition, relativeEyePosition,
+		gbufferModelView, gbufferModelViewInverse, gbufferProjection, gbufferProjectionInverse,
+		depthtex1, handFullSize, handRenderScale,
+		heldBlockLightValue, heldItemId, heldBlockLightValue2, heldItemId2);
+	float handAo = 1.0;
+	#if AO == 1
+	handAo = 1.0 - occlusion * 0.25;
+	#endif
+	color.rgb += handLight2 * handAlbedo * handAo;
+	#endif
+
 	#if DEBUG_VIEW == 10
 	color.rgb = vol2Sample.rgb;
 	opaqueScene = noiseOpaqueExposureSource(color.rgb);
@@ -537,6 +588,14 @@ void main() {
 	return;
 	#elif DEBUG_VIEW == 14
 	color.rgb = vec3(surfaceBlockLight);
+	opaqueScene = noiseOpaqueExposureSource(color.rgb);
+	return;
+	#elif DEBUG_VIEW == 15
+	#if HAND_LIGHT > 0
+	color.rgb = handLight2 * handAlbedo;
+	#else
+	color.rgb = vec3(0.0);
+	#endif
 	opaqueScene = noiseOpaqueExposureSource(color.rgb);
 	return;
 	#endif

@@ -110,10 +110,14 @@ vec3 noiseDirectionalLightColored(vec3 viewNormal, vec3 lightPosition, float day
 }
 
 vec3 noiseHeldItemColor(int itemId) {
-	if (itemId == 111) return vec3(0.16, 0.48, 1.00);
-	if (itemId == 112) return vec3(1.00, 0.76, 0.40);
-	if (itemId == 113) return vec3(1.00, 0.30, 0.055);
-	return vec3(1.00, 0.54, 0.22);
+	if (itemId == 111 || itemId == 140 || itemId == 150) return vec3(0.22, 0.74, 1.00);
+	if (itemId == 112 || itemId == 142) return vec3(1.00, 0.80, 0.40);
+	if (itemId == 113 || itemId == 147) return vec3(1.00, 0.34, 0.06);
+	if (itemId == 143 || itemId == 156) return vec3(0.36, 0.96, 0.52);
+	if (itemId == 144 || itemId == 148 || itemId == 157) return vec3(0.84, 0.50, 1.00);
+	if (itemId == 145 || itemId == 154) return vec3(1.00, 0.16, 0.10);
+	if (itemId == 155) return vec3(0.28, 0.65, 1.00);
+	return vec3(1.00, 0.56, 0.20);
 }
 
 vec3 noiseHeldLighting(

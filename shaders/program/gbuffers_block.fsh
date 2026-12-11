@@ -59,7 +59,7 @@ void main() {
 	#endif
 	vec3 heldLighting = noiseHeldLighting(playerPosition, relativeEyePosition,
 		heldBlockLightValue, heldItemId, heldBlockLightValue2, heldItemId2);
-	color.rgb = noiseApplyLightmap(color.rgb, lightmapColor, localLight, heldLighting);
+	color.rgb = noiseApplyLightmap(color.rgb, lightmapColor, localLight, vec3(0.0));
 
 	float daylight = noiseDaylight(sunPosition, gbufferModelView);
 	float nightFactor = noiseNight(daylight);
