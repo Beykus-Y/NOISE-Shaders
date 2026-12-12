@@ -26,15 +26,15 @@ vec3 noiseShadowTransmission(
 	float receiverDepth
 ) {
 	vec2 safeUv = clamp(uv, vec2(0.0005), vec2(0.9995));
-	float allCasterDepth = texture(shadowMapAll, safeUv).r;
+	float allCasterDepth = textureLod(shadowMapAll, safeUv, 0.0).r;
 	if (receiverDepth <= allCasterDepth) return vec3(1.0);
 
 	// shadowtex0 contains every caster while shadowtex1 contains only opaque
 	// casters. A receiver between those two depths is behind transparent material.
-	float opaqueCasterDepth = texture(shadowMapOpaque, safeUv).r;
+	float opaqueCasterDepth = textureLod(shadowMapOpaque, safeUv, 0.0).r;
 	if (receiverDepth > opaqueCasterDepth) return vec3(0.0);
 
-	vec4 casterColor = texture(shadowColorMap, safeUv);
+	vec4 casterColor = textureLod(shadowColorMap, safeUv, 0.0);
 	vec3 transmittedColor = clamp(casterColor.rgb, vec3(0.0), vec3(1.0));
 	return mix(vec3(1.0), transmittedColor, clamp(casterColor.a, 0.0, 1.0));
 }

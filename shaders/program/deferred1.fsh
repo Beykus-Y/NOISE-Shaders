@@ -304,7 +304,8 @@ void main() {
 	vec3 centerWorldNormal = hasCenterNormal
 		? noiseSafeNormalize(centerNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0))
 		: vec3(0.0, 1.0, 0.0);
-	vec3 surfaceAlbedo = texture(colortex2, texcoord).rgb;
+	vec4 surfaceData = texture(colortex2, texcoord);
+	vec3 surfaceAlbedo = surfaceData.rgb;
 
 	float occlusion = 0.0;
 	vec3 indirectRadiance = vec3(0.0);
@@ -426,7 +427,7 @@ void main() {
 	#if CONTACT_SHADOWS == 1 && !defined(NETHER)
 	// Skip self-shadowing on thin crossed-quad foliage (a == 0.75) to avoid
 	// dark stripes across grass blades while keeping contact shadows on solid blocks.
-	if (centerNormSample.a > 0.88
+	if (centerNormSample.a > 0.88 && surfaceData.a > 0.0
 	#ifndef END
 		&& surfaceSkylight > 0.15
 	#endif
@@ -439,8 +440,11 @@ void main() {
 		#else
 		float csGate = 0.85;
 		#endif
-		contactShadow = mix(1.0, csRaw, csGate);
-		// Apply only to direct lit scene before SSGI, Voxel, and Hand lighting.
+		// Estimate the share of directional light above the fully shadowed floor.
+		vec3 lit = noiseDirectionalLightColored(csViewN, csLightDir, daylight, vec3(surfaceData.a));
+		vec3 shade = noiseDirectionalLightColored(csViewN, csLightDir, daylight, vec3(0.0));
+		float directShare = clamp(1.0 - shade.r / max(lit.r, 1e-4), 0.0, 1.0);
+		contactShadow = mix(1.0, csRaw, csGate * directShare);
 		color.rgb *= contactShadow;
 	}
 	#endif
@@ -580,7 +584,7 @@ void main() {
 	vec3 atmosphere = noiseNetherAtmosphereColor(fogColor);
 	color.rgb = mix(color.rgb, atmosphere, fogAmount);
 
-	#if VOLUMETRICS == 1
+	#if VOLUMETRICS == 1 || (VOLUMETRICS >= 2 && !(defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES))
 	float smokeDensity = noiseNetherSmoke(absoluteWorldPosition, frameTimeCounter);
 	float lavaSeaGlow = 1.0 - smoothstep(30.0, 72.0, worldHeight);
 	float volumeStrength = 0.075;
@@ -600,7 +604,7 @@ void main() {
 	vec3 atmosphere = noiseEndAtmosphereColor(fogColor);
 	color.rgb = mix(color.rgb, atmosphere, fogAmount);
 
-	#if VOLUMETRICS == 1
+	#if VOLUMETRICS == 1 || (VOLUMETRICS >= 2 && !(defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES))
 	float lowerVoid = 1.0 - smoothstep(38.0, 72.0, worldHeight);
 	float voidPulse = sin(absoluteWorldPosition.x * 0.008
 		- absoluteWorldPosition.z * 0.011 + frameTimeCounter * 0.035) * 0.5 + 0.5;
@@ -641,7 +645,7 @@ void main() {
 	vec3 caveAtmosphere = atmosphere * caveSkyVisibility * caveSkyVisibility;
 	color.rgb = mix(color.rgb, caveAtmosphere, caveFogAmount);
 
-	#if VOLUMETRICS == 1
+	#if VOLUMETRICS == 1 || (VOLUMETRICS >= 2 && !(defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES))
 	// A cheap forward-scattering term makes sunlit haze visible in daytime.
 	vec3 viewRay = normalize(viewPosition);
 	float forwardScatter = pow(max(dot(-viewRay, normalize(sunPosition)), 0.0), 8.0);

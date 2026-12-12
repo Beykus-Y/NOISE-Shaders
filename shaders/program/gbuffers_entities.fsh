@@ -78,6 +78,8 @@ void main() {
 			shadowProjection, shadowModelView, gbufferModelViewInverse,
 			playerPosition, viewNormal, shadowLightPosition, frameCounter);
 	float shadowVisibility = dot(clamp(sunShadow, vec3(0.0), vec3(1.0)), NOISE_LUMA);
+	// Preserve directional visibility for contact shadows without another target.
+	albedoData.a = shadowVisibility;
 	float penumbraMask = smoothstep(0.001, 0.15, shadowVisibility)
 		* (1.0 - smoothstep(0.85, 0.999, shadowVisibility));
 	// Iris exposes camera history but not the previous transform of every entity.

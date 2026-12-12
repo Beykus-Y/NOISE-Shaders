@@ -44,6 +44,7 @@ void main() {
 	return;
 	#endif
 	vec3 finalColor = scene.rgb;
+	vec2 screenNdc = noiseLogicalUv(texcoord, vec2(viewWidth, viewHeight)) * 2.0 - 1.0;
 	float daylight = noiseDaylight(sunPosition, gbufferModelView);
 	float nightFactor = noiseNight(daylight);
 
@@ -70,22 +71,24 @@ void main() {
 	// colortex0 is HDR: bloom only genuinely bright pixels instead of lifting
 	// ordinary torch-lit walls into a milky screen-wide veil.
 	float bloomMask = smoothstep(0.90, 1.80, dot(blur, NOISE_LUMA));
-	vec2 midStep = pixel * (4.25 * resScale);
-	vec2 outerStep = pixel * (7.50 * resScale);
-	vec3 wideBlur = vec3(0.0);
-	wideBlur += texture(colortex0, clamp(texcoord + vec2( midStep.x, 0.0), minUv, maxUv)).rgb;
-	wideBlur += texture(colortex0, clamp(texcoord + vec2(-midStep.x, 0.0), minUv, maxUv)).rgb;
-	wideBlur += texture(colortex0, clamp(texcoord + vec2(0.0,  midStep.y), minUv, maxUv)).rgb;
-	wideBlur += texture(colortex0, clamp(texcoord + vec2(0.0, -midStep.y), minUv, maxUv)).rgb;
-	wideBlur += texture(colortex0, clamp(texcoord + vec2( outerStep.x,  outerStep.y), minUv, maxUv)).rgb;
-	wideBlur += texture(colortex0, clamp(texcoord + vec2(-outerStep.x,  outerStep.y), minUv, maxUv)).rgb;
-	wideBlur += texture(colortex0, clamp(texcoord + vec2( outerStep.x, -outerStep.y), minUv, maxUv)).rgb;
-	wideBlur += texture(colortex0, clamp(texcoord + vec2(-outerStep.x, -outerStep.y), minUv, maxUv)).rgb;
-	wideBlur *= 0.125;
-	float nightBloomMask = smoothstep(0.72, 1.55, dot(wideBlur, NOISE_LUMA));
 	float bloomMedium = isEyeInWater == 0 ? 1.0 : (isEyeInWater == 1 ? 0.24 : 0.34);
 	vec3 bloomContribution = blur * bloomMask * mix(0.055, 0.10, nightFactor) * bloomMedium;
-	bloomContribution += wideBlur * nightBloomMask * nightFactor * 0.105 * bloomMedium;
+	if (nightFactor > 0.0) {
+		vec2 midStep = pixel * (4.25 * resScale);
+		vec2 outerStep = pixel * (7.50 * resScale);
+		vec3 wideBlur = vec3(0.0);
+		wideBlur += texture(colortex0, clamp(texcoord + vec2( midStep.x, 0.0), minUv, maxUv)).rgb;
+		wideBlur += texture(colortex0, clamp(texcoord + vec2(-midStep.x, 0.0), minUv, maxUv)).rgb;
+		wideBlur += texture(colortex0, clamp(texcoord + vec2(0.0,  midStep.y), minUv, maxUv)).rgb;
+		wideBlur += texture(colortex0, clamp(texcoord + vec2(0.0, -midStep.y), minUv, maxUv)).rgb;
+		wideBlur += texture(colortex0, clamp(texcoord + vec2( outerStep.x,  outerStep.y), minUv, maxUv)).rgb;
+		wideBlur += texture(colortex0, clamp(texcoord + vec2(-outerStep.x,  outerStep.y), minUv, maxUv)).rgb;
+		wideBlur += texture(colortex0, clamp(texcoord + vec2( outerStep.x, -outerStep.y), minUv, maxUv)).rgb;
+		wideBlur += texture(colortex0, clamp(texcoord + vec2(-outerStep.x, -outerStep.y), minUv, maxUv)).rgb;
+		wideBlur *= 0.125;
+		float nightBloomMask = smoothstep(0.72, 1.55, dot(wideBlur, NOISE_LUMA));
+		bloomContribution += wideBlur * nightBloomMask * nightFactor * 0.105 * bloomMedium;
+	}
 	#endif
 	#endif
 
@@ -159,23 +162,23 @@ void main() {
 	#endif
 
 	#ifdef NETHER
-	vec2 netherVignettePosition = texcoord * 2.0 - 1.0;
+	vec2 netherVignettePosition = screenNdc;
 	float netherVignette = 1.0 - dot(netherVignettePosition, netherVignettePosition) * 0.065;
 	finalColor *= clamp(netherVignette, 0.88, 1.0);
 	#elif defined(END)
-	vec2 endVignettePosition = texcoord * 2.0 - 1.0;
+	vec2 endVignettePosition = screenNdc;
 	float endVignette = 1.0 - dot(endVignettePosition, endVignettePosition) * 0.045;
 	finalColor *= clamp(endVignette, 0.91, 1.0);
 	#else
 	// A night-only cinematic falloff frames warm village lights while leaving
 	// the calibrated daytime image completely untouched.
-	vec2 nightVignettePosition = texcoord * 2.0 - 1.0;
+	vec2 nightVignettePosition = screenNdc;
 	float nightVignette = 1.0 - dot(nightVignettePosition, nightVignettePosition) * 0.055 * nightFactor;
 	finalColor *= clamp(nightVignette, 0.90, 1.0);
 	#endif
 
 	#if VIGNETTE == 1
-	vec2 vignettePosition = texcoord * 2.0 - 1.0;
+	vec2 vignettePosition = screenNdc;
 	float vignette = 1.0 - dot(vignettePosition, vignettePosition) * mix(0.04, 0.08, nightFactor);
 	finalColor *= clamp(vignette, 0.92, 1.0);
 	#endif

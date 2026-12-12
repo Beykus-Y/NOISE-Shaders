@@ -55,6 +55,7 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 			currentViewDirection);
 		// Clouds occupy a finite layer. Reproject through its representative
 		// midpoint when the view ray reaches it; otherwise keep pure direction.
+		#if NOISE_HAS_OVERWORLD_SKY == 1 && CLOUD_QUALITY > 0
 		float cloudPlaneDistance = (400.0 - cameraPosition.y) /
 			max(worldDirection.y, 1e-5);
 		if (worldDirection.y > 0.004 && cloudPlaneDistance > 0.0 &&
@@ -66,7 +67,9 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 			vec4 previousCloudView = gbufferPreviousModelView *
 				vec4(previousCloudPlayerPosition, 1.0);
 			previousClip = gbufferPreviousProjection * previousCloudView;
-		} else {
+		} else
+		#endif
+		{
 			vec3 previousViewDirection = mat3(gbufferPreviousModelView) *
 				worldDirection;
 			previousClip = gbufferPreviousProjection *
@@ -135,18 +138,11 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 		max(length(neighborhoodAverage) + 0.08, 0.08);
 	float motionConfidence = 1.0 - smoothstep(0.002, 0.075, motion);
 	float colorConfidence = exp(-colorDifference * 3.5);
-	// Stochastic soft shadows intentionally change between frames. Treating
-	// that variation as a scene change capped their effective history at only a
-	// few samples, regardless of TEMPORAL_FRAMES. The gbuffer penumbra mask
-	// raises the confidence only for shadow integration; ordinary surfaces keep
-	// the stricter color rejection used to prevent ghosting.
-	float penumbraMask = texture(colortex3, physicalUv).r;
-	// Static PCF no longer needs near-unconditional history acceptance. A modest
-	// floor still suppresses sub-pixel shimmer without leaving a second shadow
-	// silhouette behind moving geometry or a moving sun.
-	colorConfidence = mix(colorConfidence, max(colorConfidence, 0.82), penumbraMask);
+	// Red also marks animated vegetation, so higher values shorten history.
+	float reactive = textureLod(colortex3, physicalUv, 0.0).r;
+	colorConfidence *= 1.0 - reactive * 0.72;
 	float skyResponse = skyPixel ? 0.72 : 1.0;
-	float opaqueDepth = texture(depthtex1, physicalUv).r;
+	float opaqueDepth = textureLod(depthtex1, physicalUv, 0.0).r;
 	bool translucentPixel = currentDepth + 1e-6 < opaqueDepth;
 	float responsiveSurface = translucentPixel ? 0.42 : 1.0;
 	float historyConfidence = validProjection

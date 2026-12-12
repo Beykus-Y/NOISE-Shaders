@@ -111,6 +111,7 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 		// the ray can reach it;
 		// this captures camera translation without needing a separate cloud-depth
 		// history target. Rays outside cloud range keep directional reprojection.
+		#if NOISE_HAS_OVERWORLD_SKY == 1 && CLOUD_QUALITY > 0
 		float cloudPlaneDistance = (400.0 - cameraPosition.y) /
 			max(worldDirection.y, 1e-5);
 		if (worldDirection.y > 0.004 && cloudPlaneDistance > 0.0 &&
@@ -122,7 +123,9 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 			vec4 previousCloudView = gbufferPreviousModelView *
 				vec4(previousCloudPlayerPosition, 1.0);
 			previousClip = gbufferPreviousProjection * previousCloudView;
-		} else {
+		} else
+		#endif
+		{
 			vec3 previousViewDirection = mat3(gbufferPreviousModelView) *
 				worldDirection;
 			previousClip = gbufferPreviousProjection *

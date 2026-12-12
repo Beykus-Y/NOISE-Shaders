@@ -129,7 +129,7 @@ vec3 noiseHeldLighting(
 	int offLightValue,
 	int offItemId
 ) {
-	 #if HAND_LIGHT == 0
+	#if HAND_LIGHT == 0
 	return vec3(0.0);
 	#endif
 	float mainStrength = clamp(float(mainLightValue) / 15.0, 0.0, 1.0);
