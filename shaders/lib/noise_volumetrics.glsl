@@ -214,6 +214,13 @@ vec4 noiseIntegrateVolumetricLight2(
 	vec4 shadowClipOrigin = shadowViewProj * vec4(0.0, 0.0, 0.0, 1.0);
 	vec4 shadowClipStep = shadowViewProj * vec4(playerDirection, 0.0);
 
+	#ifndef NETHER
+	float lightStrength;
+	float anisotropy;
+	vec3 incidentColor = noiseVolumetricIncidentColor(cameraWorldPosition,
+		daylight, rainStrength, twilight, lightStrength, anisotropy);
+	float phase = noiseVolumetricPhase(cosineTheta, anisotropy);
+	#endif
 	for (int sampleIndex = 0; sampleIndex < effectiveSteps; ++sampleIndex) {
 		float sampleDistance = (float(sampleIndex) + rayJitter) * stepLength;
 		vec3 playerPosition = playerDirection * sampleDistance;
@@ -222,11 +229,13 @@ vec4 noiseIntegrateVolumetricLight2(
 			rainStrength, frameTimeCounter);
 		if (density <= 1e-6) continue;
 
+		#ifdef NETHER
 		float lightStrength;
 		float anisotropy;
 		vec3 incidentColor = noiseVolumetricIncidentColor(worldPosition,
 			daylight, rainStrength, twilight, lightStrength, anisotropy);
 		float phase = noiseVolumetricPhase(cosineTheta, anisotropy);
+		#endif
 		vec3 shadowTransmission = noiseVolumetricShadowClip(shadowMapAll,
 			shadowMapOpaque, shadowColorMap,
 			shadowClipOrigin + shadowClipStep * sampleDistance,

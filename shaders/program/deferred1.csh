@@ -29,7 +29,7 @@ void main() {
 	return;
 	#else
 	ivec2 halfPixel = ivec2(gl_GlobalInvocationID.xy);
-	ivec2 halfSize = imageSize(noise_ssgi_depth_img);
+	ivec2 halfSize = noiseHalfScene(ivec2(viewWidth, viewHeight), imageSize(noise_ssgi_depth_img));
 	if (any(greaterThanEqual(halfPixel, halfSize))) return;
 
 	vec2 fullSize = vec2(viewWidth, viewHeight);
@@ -107,7 +107,10 @@ void main() {
 			vec4 tapNormSample = textureLod(colortex1, tapPhysicalUv, 0.0);
 			if (tapNormSample.a >= 0.5) {
 				vec3 tapNormal = noiseSafeNormalize(tapNormSample.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
-				float normalWeight = pow(max(dot(centerNormal, tapNormal), 0.0), 8.0);
+				float normalWeight = max(dot(centerNormal, tapNormal), 0.0);
+				normalWeight *= normalWeight;
+				normalWeight *= normalWeight;
+				normalWeight *= normalWeight;
 				float depthDiff = abs(centerLinearZ - tapLinearZ) / max(centerLinearZ * 0.06, 0.08);
 				float w = kw * normalWeight * exp(-depthDiff * depthDiff);
 				#if SSGI > 0

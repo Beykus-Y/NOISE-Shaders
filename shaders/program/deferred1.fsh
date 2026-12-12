@@ -175,6 +175,8 @@ float mistPattern(vec2 worldPosition) {
 #if VOLUMETRICS >= 2 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 vec4 noiseSampleVolumetrics2(vec2 logicalUv, float centerZ, bool isSky) {
 	ivec2 volSize = textureSize(noise_vol_history_sampler, 0);
+	ivec2 storage = volSize;
+	volSize = noiseHalfScene(ivec2(viewWidth, viewHeight), storage);
 	vec2 volTexel = 1.0 / vec2(volSize);
 	vec2 fullSize = vec2(viewWidth, viewHeight);
 	vec2 renderScale = noiseRenderScale2(fullSize);
@@ -199,12 +201,12 @@ vec4 noiseSampleVolumetrics2(vec2 logicalUv, float centerZ, bool isSky) {
 		float tapZ = tapSky ? 1000.0 : noiseFastLinearDepth(tapDepth);
 		float depthRel = isSky ? 0.0 : abs(centerZ - tapZ) / max(centerZ * 0.10, 0.25);
 		float w = (i == 0 ? 1.0 : 0.7) * exp(-depthRel * depthRel);
-		accum += textureLod(noise_vol_history_sampler, tapLogUv, 0.0) * w;
+		accum += textureLod(noise_vol_history_sampler, noiseActiveUv(tapLogUv, volSize, storage), 0.0) * w;
 		weightSum += w;
 	}
 	return weightSum > 1e-4
 		? (accum / weightSum)
-		: textureLod(noise_vol_history_sampler, clamp(logicalUv, volTexel * 0.5, vec2(1.0) - volTexel * 0.5), 0.0);
+		: textureLod(noise_vol_history_sampler, noiseActiveUv(logicalUv, volSize, storage), 0.0);
 }
 #endif
 
@@ -315,7 +317,9 @@ void main() {
 		#else
 		ivec2 halfResSize = textureSize(noise_ssgi_history_sampler, 0);
 		#endif
-		vec2 halfTexel = 1.0 / vec2(halfResSize);
+		ivec2 storage = halfResSize;
+	halfResSize = noiseHalfScene(ivec2(viewWidth, viewHeight), storage);
+	vec2 halfTexel = 1.0 / vec2(halfResSize);
 		vec2 halfFullSize = vec2(viewWidth, viewHeight);
 		vec2 halfRenderScale = noiseRenderScale2(halfFullSize);
 		vec2 halfPixelSize = 1.0 / halfFullSize;
@@ -342,15 +346,17 @@ void main() {
 			vec4 tapN = textureLod(colortex1, tapPhysUv, 0.0);
 			if (tapN.a < 0.5) continue;
 			vec3 tapWorldN = noiseSafeNormalize(tapN.rgb * 2.0 - 1.0, vec3(0.0, 1.0, 0.0));
-			float nW = pow(max(dot(centerWorldNormal, tapWorldN), 0.0), 6.0);
+			float nW = max(dot(centerWorldNormal, tapWorldN), 0.0);
+			nW *= nW;
+			nW = nW * nW * nW;
 			float tapZ = noiseFastLinearDepth(tapD);
 			float dRel = abs(centerZ - tapZ) / max(centerZ * 0.08, 0.10);
 			float w = (i == 0 ? 1.0 : 0.7) * nW * exp(-dRel * dRel);
 			#if AO == 2
-			aoSum += textureLod(noise_ao_history_sampler, tapLogUv, 0.0).r * w;
+			aoSum += textureLod(noise_ao_history_sampler, noiseActiveUv(tapLogUv, halfResSize, storage), 0.0).r * w;
 			#endif
 			#if SSGI > 0
-			vec4 tapSsgi = textureLod(noise_ssgi_history_sampler, tapLogUv, 0.0);
+			vec4 tapSsgi = textureLod(noise_ssgi_history_sampler, noiseActiveUv(tapLogUv, halfResSize, storage), 0.0);
 			ssgiAccum += tapSsgi.rgb * w;
 			if (i == 0) ssgiConfidence = clamp(tapSsgi.a * 16.0 / 12.0, 0.0, 1.0);
 			#endif
@@ -359,13 +365,13 @@ void main() {
 		#if AO == 2
 		float gtaoVis = upWeightSum > 1e-4
 			? (aoSum / upWeightSum)
-			: textureLod(noise_ao_history_sampler, clampedCenterUv, 0.0).r;
+			: textureLod(noise_ao_history_sampler, noiseActiveUv(logicalUv, halfResSize, storage), 0.0).r;
 		occlusion = clamp(1.0 - gtaoVis, 0.0, 1.0);
 		#endif
 		#if SSGI > 0
 		indirectRadiance = upWeightSum > 1e-4
 			? (ssgiAccum / upWeightSum)
-			: textureLod(noise_ssgi_history_sampler, clampedCenterUv, 0.0).rgb;
+			: textureLod(noise_ssgi_history_sampler, noiseActiveUv(logicalUv, halfResSize, storage), 0.0).rgb;
 		#endif
 	}
 	#endif
@@ -419,7 +425,11 @@ void main() {
 	#if CONTACT_SHADOWS == 1 && !defined(NETHER)
 	// Skip self-shadowing on thin crossed-quad foliage (a == 0.75) to avoid
 	// dark stripes across grass blades while keeping contact shadows on solid blocks.
-	if (centerNormSample.a > 0.88) {
+	if (centerNormSample.a > 0.88
+	#ifndef END
+		&& surfaceSkylight > 0.15
+	#endif
+	) {
 		vec3 csViewN = noiseSafeNormalize(mat3(gbufferModelView) * centerWorldNormal, vec3(0.0, 1.0, 0.0));
 		vec3 csLightDir = noiseSafeNormalize(shadowLightPosition, vec3(0.0, 1.0, 0.0));
 		float csRaw = noiseScreenSpaceContactShadow(viewPosition, csViewN, csLightDir, max(-viewPosition.z, 0.05));

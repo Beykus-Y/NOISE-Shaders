@@ -51,10 +51,10 @@ float noiseComputeGtao(
 	const int sliceCount = 2;
 	const int stepsPerSide = 3;
 	float visibility = 0.0;
+	vec2 axis = vec2(cos(baseAngle), sin(baseAngle));
 
 	for (int s = 0; s < sliceCount; ++s) {
-		float phi = baseAngle + float(s) * 1.57079632679;
-		vec2 omega = vec2(cos(phi), sin(phi));
+		vec2 omega = s == 0 ? axis : vec2(-axis.y, axis.x);
 		vec3 dirVec = vec3(omega.x, omega.y, 0.0);
 
 		vec3 orthoDir = dirVec - dot(dirVec, viewDir) * viewDir;
@@ -67,7 +67,7 @@ float noiseComputeGtao(
 		float cosN = clamp(dot(projNormal, viewDir) / max(projNormalLen, 1e-5), -1.0, 1.0);
 		float signN = sign(dot(orthoDir, projNormal));
 		float nAngle = signN * acos(cosN);
-		float sinN = sin(nAngle);
+		float sinN = signN * sqrt(max(1.0 - cosN * cosN, 0.0));
 
 		float maxCos1 = -1.0;
 		float maxCos2 = -1.0;

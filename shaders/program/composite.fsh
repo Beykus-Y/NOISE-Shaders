@@ -51,7 +51,9 @@ void main() {
 	#if BLOOM == 1
 	#if BLOOM_RESOLUTION == 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 	vec2 logicalTexcoord = noiseLogicalUv(texcoord, vec2(viewWidth, viewHeight));
-	vec3 bloomContribution = texture(noise_bloom_sampler, logicalTexcoord).rgb;
+	ivec2 storage = textureSize(noise_bloom_sampler, 0);
+	ivec2 extent = noiseHalfScene(ivec2(viewWidth, viewHeight), storage);
+	vec3 bloomContribution = texture(noise_bloom_sampler, noiseActiveUv(logicalTexcoord, extent, storage)).rgb;
 	#else
 	vec2 viewSize = vec2(viewWidth, viewHeight);
 	vec2 pixel = 1.0 / viewSize;

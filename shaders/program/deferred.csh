@@ -105,7 +105,7 @@ void main() {
 	#endif
 
 	#if SSGI > 0 || VOLUMETRICS >= 2 || AO == 2
-	ivec2 halfSize = imageSize(noise_ssgi_img);
+	ivec2 halfSize = noiseHalfScene(ivec2(viewWidth, viewHeight), imageSize(noise_ssgi_img));
 	if (any(greaterThanEqual(halfPixel, halfSize))) return;
 
 	vec2 renderScale = noiseRenderScale2(fullSize);
@@ -138,9 +138,9 @@ void main() {
 		vec3 prevViewDir = mat3(gbufferPreviousModelView) * worldDir;
 		prevClip = gbufferPreviousProjection * vec4(prevViewDir, 0.0);
 	} else {
-		vec3 absolutePos = (gbufferModelViewInverse * vec4(viewPos, 1.0)).xyz + cameraPosition;
+		vec3 previousRelative = (gbufferModelViewInverse * vec4(viewPos, 1.0)).xyz + (cameraPosition - previousCameraPosition);
 		prevClip = gbufferPreviousProjection * gbufferPreviousModelView *
-			vec4(absolutePos - previousCameraPosition, 1.0);
+			vec4(previousRelative, 1.0);
 	}
 
 	float projDelta = length(gbufferProjection[0] - gbufferPreviousProjection[0])
@@ -155,8 +155,8 @@ void main() {
 	validReproj = validReproj && all(greaterThan(historyUv, halfTexel))
 		&& all(lessThan(historyUv, vec2(1.0) - halfTexel));
 
-	vec2 safeHistoryUv = clamp(historyUv, halfTexel, vec2(1.0) - halfTexel);
-	float prevDepth = textureLod(noise_ssgi_depth_sampler, safeHistoryUv, 0.0).r;
+	vec2 safeHistoryUv = noiseActiveUv(historyUv, halfSize, imageSize(noise_ssgi_img));
+	float prevDepth = validReproj ? texelFetch(noise_ssgi_depth_sampler, clamp(ivec2(historyUv * vec2(halfSize)), ivec2(0), halfSize - 1), 0).r : 1.0;
 	float prevLinearZ = isSky ? 1000.0 : noiseSsgiLinearDepth(gbufferProjectionInverse, prevDepth);
 	float expectedPrevLinearZ = isSky ? 1000.0 : noiseSsgiLinearDepth(gbufferProjectionInverse, prevNdc.z * 0.5 + 0.5);
 	float historyDepthDiff = abs(prevLinearZ - expectedPrevLinearZ);
@@ -169,7 +169,7 @@ void main() {
 	} else {
 		float disocclusionTol = 0.12 + expectedPrevLinearZ * 0.045;
 		bool validSsgiHist = validReproj && prevDepth < 0.9999 && historyDepthDiff < disocclusionTol;
-		vec4 ssgiHistSample = textureLod(noise_ssgi_history_sampler, safeHistoryUv, 0.0);
+		vec4 ssgiHistSample = (validSsgiHist ? textureLod(noise_ssgi_history_sampler, safeHistoryUv, 0.0) : vec4(0.0));
 		float prevSamples = clamp(ssgiHistSample.a * 16.0, 0.0, 12.0);
 		bool adaptiveReduce = validSsgiHist && prevSamples >= 6.0 && motionConfidence > 0.85;
 
@@ -231,7 +231,7 @@ void main() {
 
 		bool validAoHist = validReproj && prevDepth < 0.9999 &&
 			historyDepthDiff < (0.08 + expectedPrevLinearZ * 0.035);
-		vec2 aoHist = textureLod(noise_ao_history_sampler, safeHistoryUv, 0.0).rg;
+		vec2 aoHist = (validAoHist ? textureLod(noise_ao_history_sampler, safeHistoryUv, 0.0) : vec4(0.0)).rg;
 		float prevAoSamples = clamp(aoHist.g * 16.0, 0.0, 8.0);
 		float retainedAo = validAoHist ? min(prevAoSamples * motionConfidence, 7.0) : 0.0;
 		float totalAo = retainedAo + 1.0;
