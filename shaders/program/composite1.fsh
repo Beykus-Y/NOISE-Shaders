@@ -23,9 +23,9 @@ in vec2 texcoord;
 #include "/lib/noise_antialiasing.glsl"
 #include "/lib/noise_temporal.glsl"
 
-/* RENDERTARGETS: 7,4 */
+/* RENDERTARGETS: 7 */
 layout(location = 0) out vec4 aaResult;
-layout(location = 1) out vec4 temporalMetadata;
+
 
 vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor) {
 	vec2 viewSize = vec2(viewWidth, viewHeight);
@@ -79,9 +79,8 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 		float safeViewW = abs(viewPosition.w) > 1e-6
 			? viewPosition.w : (viewPosition.w < 0.0 ? -1e-6 : 1e-6);
 		viewPosition /= safeViewW;
-		vec3 absolutePosition = (gbufferModelViewInverse *
-			vec4(viewPosition.xyz, 1.0)).xyz + cameraPosition;
-		vec3 previousPlayerPosition = absolutePosition - previousCameraPosition;
+		vec3 previousPlayerPosition = (gbufferModelViewInverse *
+			vec4(viewPosition.xyz, 1.0)).xyz + (cameraPosition - previousCameraPosition);
 		vec4 previousViewPosition = gbufferPreviousModelView *
 			vec4(previousPlayerPosition, 1.0);
 		previousClip = gbufferPreviousProjection * previousViewPosition;
@@ -101,7 +100,11 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 		+ length(gbufferProjection[2] - gbufferPreviousProjection[2]);
 	validProjection = validProjection && projectionDelta < 1e-5;
 
-	vec4 historySample = texture(colortex6, clamp(historyUv, pixelSize * 0.5, scale - pixelSize * 0.5));
+	vec4 fresh = vec4(currentColor, noiseTemporalEncodeSamples(1.0));
+	if (!validProjection) return fresh;
+	vec4 historySample = textureLod(colortex6, historyUv, 0.0);
+	if (any(isnan(historySample)) || any(isinf(historySample)) ||
+     skyPixel != (historySample.a >= 0.999999)) return fresh;
 	if (!skyPixel) {
 		float expectedPreviousDepth = previousNdc.z * 0.5 + 0.5;
 		float depthTolerance = mix(0.0040, 0.0008,
@@ -110,13 +113,14 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 			abs(historySample.a - expectedPreviousDepth) < depthTolerance;
 	}
 
+	if (!validProjection) return fresh;
 	vec3 neighborhoodMin = currentColor;
 	vec3 neighborhoodMax = currentColor;
 	vec3 neighborhoodAverage = vec3(0.0);
 	for (int y = -1; y <= 1; ++y) {
 		for (int x = -1; x <= 1; ++x) {
 			vec2 sampleUv = noiseClampSourceUv(physicalUv + vec2(x, y) * pixelSize, pixelSize);
-			vec3 sampleColor = texture(colortex0, sampleUv).rgb;
+			vec3 sampleColor = textureLod(colortex0, sampleUv, 0.0).rgb;
 			neighborhoodMin = min(neighborhoodMin, sampleColor);
 			neighborhoodMax = max(neighborhoodMax, sampleColor);
 			neighborhoodAverage += sampleColor;
@@ -183,7 +187,7 @@ void main() {
 			currentColor = noiseFxaa(colortex0, texcoord, pixelSize);
 		#endif
 	#elif AA_MODE == 2
-		// The Iris compute path resolves temporal history once at display
+		// The Iris compute path resolves temporal history once at scene
 		// resolution. This remains the non-compute compatibility fallback.
 		#if TEMPORAL_FRAMES > 1 && !(defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES)
 			vec4 temporalResult = noiseTemporalResolve(sourceUv, currentDepth, currentColor);
@@ -198,5 +202,4 @@ void main() {
 	if (all(equal(ivec2(gl_FragCoord.xy), ivec2(0, 0)))) {
 		aaResult.a = currentExposure;
 	}
-	temporalMetadata = vec4(encodedSampleCount, 0.0, 0.0, 1.0);
 }

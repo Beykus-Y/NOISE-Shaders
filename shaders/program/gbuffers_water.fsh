@@ -116,7 +116,7 @@ vec2 rainRippleSlope(vec2 worldPosition, float strength, out float ringMask) {
 	return rippleToWorld * slope;
 }
 
-vec3 waterNormal(vec3 flatNormal) {
+vec3 waterNormal(vec3 flatNormal, float waveVisibility) {
 	#if WAVES == 0
 	return flatNormal;
 	#else
@@ -130,7 +130,7 @@ vec3 waterNormal(vec3 flatNormal) {
 		0.0,
 		cos(p) * 0.036 - cos(q) * 0.048 + cos(r) * 0.014
 	);
-	worldNormal = normalize(worldNormal + perturbation);
+	worldNormal = normalize(worldNormal + perturbation * waveVisibility);
 	return normalize(mat3(gbufferModelView) * worldNormal);
 	#endif
 }
@@ -259,16 +259,20 @@ vec3 sampleSceneReflection(vec2 uv, float hitDistance) {
 	vec2 pixel = 1.0 / vec2(viewWidth, viewHeight);
 	float blurPixels = (REFLECTIONS == 2 ? 0.70 : 1.05) + min(hitDistance * 0.018, 1.25);
 	vec2 radius = pixel * blurPixels;
-	vec3 reflection = texture(colortex5, uv).rgb * 0.50;
-	reflection += texture(colortex5, uv + vec2(radius.x, 0.0)).rgb * 0.125;
-	reflection += texture(colortex5, uv - vec2(radius.x, 0.0)).rgb * 0.125;
-	reflection += texture(colortex5, uv + vec2(0.0, radius.y)).rgb * 0.125;
-	reflection += texture(colortex5, uv - vec2(0.0, radius.y)).rgb * 0.125;
+	vec2 hi = noiseRenderScale2(vec2(viewWidth, viewHeight)) - pixel * 0.5;
+	vec3 reflection = textureLod(colortex5, clamp(uv, pixel * 0.5, hi), 0.0).rgb * 0.50;
+	reflection += textureLod(colortex5, clamp(uv + vec2(radius.x, 0.0), pixel * 0.5, hi), 0.0).rgb * 0.125;
+	reflection += textureLod(colortex5, clamp(uv - vec2(radius.x, 0.0), pixel * 0.5, hi), 0.0).rgb * 0.125;
+	reflection += textureLod(colortex5, clamp(uv + vec2(0.0, radius.y), pixel * 0.5, hi), 0.0).rgb * 0.125;
+	reflection += textureLod(colortex5, clamp(uv - vec2(0.0, radius.y), pixel * 0.5, hi), 0.0).rgb * 0.125;
 	return reflection;
 }
 
 void main() {
 	vec4 waterTexture = texture(gtexture, texcoord) * glcolor;
+	// Attenuate waves once their phase changes by several radians per pixel.
+	float footprint = max(length(dFdx(playerPosition.xz)), length(dFdy(playerPosition.xz)));
+	float waveVisibility = float(WAVES) * (1.0 - smoothstep(1.0, 5.0, footprint));
 	if (waterTexture.a < alphaTestRef) discard;
 	vec3 worldPosition = playerPosition + cameraPosition;
 
@@ -315,8 +319,8 @@ void main() {
 
 	vec2 screenUv = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
 	float bottomDepth = texture(depthtex1, screenUv).r;
-	float waterThickness = 1.0;
-	if (bottomDepth < 0.9999) {
+	float waterThickness = 18.0;
+	if (bottomDepth < 1.0) {
 		vec3 bottomPosition = reconstructViewPosition(screenUv, bottomDepth);
 		waterThickness = clamp(length(bottomPosition - viewPosition), 0.0, 18.0);
 	}
@@ -326,8 +330,8 @@ void main() {
 	// Absorption changes hue but cannot create light. Keep only a tiny visual
 	// floor in a sealed cave so unlit deep water no longer looks emissive.
 	waterColor *= mix(0.004, 1.0, waterVisibility);
-	waterColor *= 1.0 + waveSignal * 0.030;
-	float waveCrest = smoothstep(0.55, 1.0, waveSignal) * float(WAVES);
+	waterColor *= 1.0 + waveVisibility * waveSignal * 0.030;
+	float waveCrest = smoothstep(0.55, 1.0, waveSignal) * waveVisibility;
 	waterColor += vec3(0.08, 0.12, 0.14) * waveCrest * 0.12
 		* waterVisibility;
 
@@ -337,7 +341,7 @@ void main() {
 	vec3 toCamera = normalize(-viewPosition);
 	if (dot(normal, toCamera) < 0.0) normal = -normal;
 	vec3 flatNormal = normal;
-	normal = waterNormal(normal);
+	normal = waterNormal(normal, waveVisibility);
 	float rainRing = 0.0;
 	float rippleDistanceFade = 1.0 - smoothstep(18.0, 28.0, length(viewPosition));
 	float rippleVisibility = rainStrength * skyVisibility * topWaterSurface
@@ -389,12 +393,12 @@ void main() {
 	#endif
 
 	vec3 lightDirection = normalize(sunPosition);
-	vec3 halfVector = normalize(toCamera + lightDirection);
+	vec3 halfVector = noiseSafeNormalize(toCamera + lightDirection, vec3(0.0));
 	float sunGlint = pow(max(dot(normal, halfVector), 0.0), REFLECTIONS == 2 ? 180.0 : 96.0);
 	if (!cameraUnderwater) {
 		waterColor += vec3(1.0, 0.84, 0.62) * sunGlint * daylight * skyVisibility * (REFLECTIONS == 2 ? 0.70 : 0.42);
 		vec3 moonDirection = -lightDirection;
-		vec3 moonHalf = normalize(toCamera + moonDirection);
+		vec3 moonHalf = noiseSafeNormalize(toCamera + moonDirection, vec3(0.0));
 		float moonGlint = pow(max(dot(normal, moonHalf), 0.0), REFLECTIONS == 2 ? 140.0 : 80.0);
 		waterColor += vec3(0.55, 0.68, 0.88) * moonGlint * nightFactor * skyVisibility * (REFLECTIONS == 2 ? 0.16 : 0.10);
 	}

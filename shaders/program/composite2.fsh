@@ -27,24 +27,33 @@ void main() {
 	float currentExposure = texelFetch(colortex7, ivec2(0, 0), 0).a;
 
 	#if defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+		#if AA_MODE == 2 && TEMPORAL_FRAMES > 1
+		#define NOISE_RESOLVED noise_fsr_sampler
+		#else
+		#define NOISE_RESOLVED colortex7
+		#endif
 		ivec2 sourcePixel = noiseUpscaleSourcePixel(outputPixel, outputSize);
 
 		#if UPSCALE_MODE == 1 && UPSCALE_QUALITY == 1
-			vec3 resolvedColor = noiseEasu(noise_fsr_sampler, outputPixel, outputSize);
+			vec3 resolvedColor = noiseEasu(NOISE_RESOLVED, outputPixel, outputSize);
 		#elif UPSCALE_MODE == 1
-			vec3 resolvedColor = noiseFastUpscale(noise_fsr_sampler,
+			vec3 resolvedColor = noiseFastUpscale(NOISE_RESOLVED,
 				outputPixel, outputSize, vec2(0.0));
 		#else
-			vec3 resolvedColor = texelFetch(noise_fsr_sampler, sourcePixel, 0).rgb;
+			vec3 resolvedColor = texelFetch(NOISE_RESOLVED, sourcePixel, 0).rgb;
 		#endif
 
-		float encodedSamples = texelFetch(noise_fsr_sampler, sourcePixel, 0).a;
+		#if AA_MODE == 2 && TEMPORAL_FRAMES > 1
+		float encodedSamples = texelFetch(NOISE_RESOLVED, sourcePixel, 0).a;
+		#else
+		float encodedSamples = 0.0;
+		#endif
 		float resolvedDepth = texelFetch(depthtex0, sourcePixel, 0).r;
 		// Keep EASU out of the recursive history. A neutral linear reconstruction
 		// preserves the low-resolution temporal signal instead of sharpening it
 		// again on every frame.
-		#if UPSCALE_MODE == 1
-			vec3 historyColor = noiseFastUpscale(noise_fsr_sampler,
+		#if UPSCALE_MODE == 1 && UPSCALE_QUALITY == 1 && AA_MODE == 2 && TEMPORAL_FRAMES > 1
+			vec3 historyColor = noiseFastUpscale(NOISE_RESOLVED,
 				outputPixel, outputSize, vec2(0.0));
 		#else
 			vec3 historyColor = resolvedColor;
@@ -63,7 +72,7 @@ void main() {
 		temporalMetadataOutput = vec4(resolvedSample.a, 0.0, 0.0, 1.0);
 	#endif
 
-	#if defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	#if AA_MODE == 2 && TEMPORAL_FRAMES > 1 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 		// Compute runs before this fragment stage, so it has already consumed the
 		// previous image. Store current depth at full display resolution for the
 		// next frame after low-resolution source pixels have been reconstructed.

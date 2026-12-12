@@ -3,7 +3,11 @@
 
 // Temporal reconstruction follows the actual scene viewport. At 67% scale
 // this dispatches roughly 45% as many invocations as a display-sized resolve.
+#if AA_MODE == 2 && TEMPORAL_FRAMES > 1
 const vec2 workGroupsRender = vec2(NOISE_RENDER_SCALE, NOISE_RENDER_SCALE);
+#else
+const ivec3 workGroups = ivec3(1, 1, 1);
+#endif
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 uniform sampler2D colortex3;
@@ -83,8 +87,8 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 	// world-space motion vectors; exclude them from TAA to prevent translucency
 	// and ghosting over background terrain.
 	float preHandDepth = texelFetch(depthtex2, sourcePixel, 0).r;
-	vec2 sourceUvCheck = (vec2(sourcePixel) + 0.5) / vec2(outputSize);
-	float handMaskAlpha = texture(colortex3, sourceUvCheck).a;
+	vec4 metadata = texelFetch(colortex3, sourcePixel, 0);
+	float handMaskAlpha = metadata.a;
 	if (currentDepth + 1e-6 < preHandDepth || handMaskAlpha < 0.5) {
 		return vec4(currentColor, encodedCount);
 	}
@@ -131,9 +135,8 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 		float safeW = abs(viewPosition.w) > 1e-6
 			? viewPosition.w : (viewPosition.w < 0.0 ? -1e-6 : 1e-6);
 		viewPosition /= safeW;
-		vec3 absolutePosition = (gbufferModelViewInverse *
-			vec4(viewPosition.xyz, 1.0)).xyz + cameraPosition;
-		vec3 previousPlayerPosition = absolutePosition - previousCameraPosition;
+		vec3 previousPlayerPosition = (gbufferModelViewInverse *
+			vec4(viewPosition.xyz, 1.0)).xyz + (cameraPosition - previousCameraPosition);
 		vec4 previousViewPosition = gbufferPreviousModelView *
 			vec4(previousPlayerPosition, 1.0);
 		previousClip = gbufferPreviousProjection * previousViewPosition;
@@ -158,9 +161,10 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 	vec2 safeHistoryUv = clamp(historyUv, halfPixel, vec2(1.0) - halfPixel);
 	ivec2 historyPixel = clamp(ivec2(floor(safeHistoryUv * vec2(outputSize))),
 		ivec2(0), outputSize - 1);
+	float previousDepth = texelFetch(noise_tsr_depth_sampler, historyPixel, 0).r;
+	if (!(previousDepth >= 0.0 && previousDepth <= 1.0) || skyPixel != (previousDepth >= 0.999999))
+		return vec4(currentColor, encodedCount);
 	if (!skyPixel) {
-		float previousDepth = texelFetch(noise_tsr_depth_sampler,
-			historyPixel, 0).r;
 		float expectedPreviousDepth = previousNdc.z * 0.5 + 0.5;
 		float previousViewDepth = noiseLinearViewDepth(previousDepth);
 		float expectedPreviousViewDepth = noiseLinearViewDepth(expectedPreviousDepth);
@@ -170,7 +174,14 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 		}
 	}
 
-	vec4 historySample = noiseSampleHistoryCatmullRom(colortex6, safeHistoryUv, outputSize);
+	// Exact texel centres reduce the cubic kernel to one tap.
+	vec2 delta = abs(safeHistoryUv * vec2(outputSize) - (vec2(historyPixel) + 0.5));
+	vec4 historySample;
+	if (max(delta.x, delta.y) < 0.002)
+		historySample = texelFetch(colortex6, historyPixel, 0);
+	else
+		historySample = noiseSampleHistoryCatmullRom(colortex6, safeHistoryUv, outputSize);
+	if (any(isnan(historySample)) || any(isinf(historySample))) return vec4(currentColor, encodedCount);
 
 	vec3 neighborhoodMin = currentColor;
 	vec3 neighborhoodMax = currentColor;
@@ -209,9 +220,8 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 	float colorConfidence = exp(-colorDifference * 4.0);
 	float depthEdge = smoothstep(0.02, 0.75,
 		abs(noiseLinearViewDepth(farthestDepth) - noiseLinearViewDepth(closestDepth)));
-	vec2 sourceUv = (vec2(sourcePixel) + 0.5) / vec2(outputSize);
-	float reactiveMask = texture(colortex3, sourceUv).r;
-	float opaqueDepth = texture(depthtex1, sourceUv).r;
+	float reactiveMask = metadata.r;
+	float opaqueDepth = texelFetch(depthtex1, sourcePixel, 0).r;
 	bool translucentPixel = currentDepth + 1e-6 < opaqueDepth;
 	float responsiveSurface = translucentPixel ? 0.35 : 1.0;
 	float reactiveConfidence = 1.0 - reactiveMask * 0.72;
@@ -237,6 +247,9 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 }
 
 void main() {
+	#if AA_MODE != 2 || TEMPORAL_FRAMES <= 1
+	return;
+	#endif
 	ivec2 sourcePixel = ivec2(gl_GlobalInvocationID.xy);
 	ivec2 outputSize = imageSize(noise_fsr_img);
 	ivec2 viewportSize = noiseRenderViewportSize(outputSize);

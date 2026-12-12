@@ -66,7 +66,8 @@ layout(location = 1) out vec4 opaqueScene;
 
 vec3 projectAndDivide(mat4 projectionMatrix, vec3 position) {
 	vec4 homogenousPosition = projectionMatrix * vec4(position, 1.0);
-	return homogenousPosition.xyz / homogenousPosition.w;
+	float w = homogenousPosition.w;
+	return homogenousPosition.xyz / (abs(w) > 1e-6 ? w : (w < 0.0 ? -1e-6 : 1e-6));
 }
 
 float noiseFastLinearDepth(float depth) {
@@ -287,7 +288,7 @@ void main() {
 	float worldHeight = playerPosition.y + cameraPosition.y;
 	float daylight = noiseDaylight(sunPosition, gbufferModelView);
 	float nightFactor = noiseNight(daylight);
-	float surfaceBlockLight = 0.0;
+	float surfaceBlockLight = texture(colortex3, texcoord).b;
 	#if !defined NETHER && !defined END
 	// The green g-buffer channel carries the actual surface skylight coordinate,
 	// preventing distance fog from treating a sealed cave wall as outdoor air.
@@ -295,7 +296,7 @@ void main() {
 	vec2 surfaceLightMetadata = texture(colortex3, texcoord).gb;
 	float surfaceSkylight = surfaceLightMetadata.x;
 	float caveSkyVisibility = smoothstep(0.14, 0.82, surfaceSkylight);
-	surfaceBlockLight = surfaceLightMetadata.y;
+
 	#endif
 
 	vec4 centerNormSample = texture(colortex1, texcoord);
@@ -365,13 +366,13 @@ void main() {
 		#if AO == 2
 		float gtaoVis = upWeightSum > 1e-4
 			? (aoSum / upWeightSum)
-			: textureLod(noise_ao_history_sampler, noiseActiveUv(logicalUv, halfResSize, storage), 0.0).r;
+			: textureLod(noise_ao_history_sampler, noiseActiveUv(clampedCenterUv, halfResSize, storage), 0.0).r;
 		occlusion = clamp(1.0 - gtaoVis, 0.0, 1.0);
 		#endif
 		#if SSGI > 0
 		indirectRadiance = upWeightSum > 1e-4
 			? (ssgiAccum / upWeightSum)
-			: textureLod(noise_ssgi_history_sampler, noiseActiveUv(logicalUv, halfResSize, storage), 0.0).rgb;
+			: textureLod(noise_ssgi_history_sampler, noiseActiveUv(clampedCenterUv, halfResSize, storage), 0.0).rgb;
 		#endif
 	}
 	#endif

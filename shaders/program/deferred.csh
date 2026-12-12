@@ -170,6 +170,7 @@ void main() {
 		float disocclusionTol = 0.12 + expectedPrevLinearZ * 0.045;
 		bool validSsgiHist = validReproj && prevDepth < 0.9999 && historyDepthDiff < disocclusionTol;
 		vec4 ssgiHistSample = (validSsgiHist ? textureLod(noise_ssgi_history_sampler, safeHistoryUv, 0.0) : vec4(0.0));
+		if (any(isnan(ssgiHistSample)) || any(isinf(ssgiHistSample))) ssgiHistSample = vec4(0.0);
 		float prevSamples = clamp(ssgiHistSample.a * 16.0, 0.0, 12.0);
 		bool adaptiveReduce = validSsgiHist && prevSamples >= 6.0 && motionConfidence > 0.85;
 
@@ -186,7 +187,7 @@ void main() {
 		float retainedSamples = validSsgiHist ? min(prevSamples * motionConfidence, 11.0) : 0.0;
 		float totalSamples = retainedSamples + 1.0;
 		float historyWeight = retainedSamples / totalSamples;
-		vec3 accumulatedGi = mix(rawGi, max(ssgiHistSample.rgb, vec3(0.0)), historyWeight);
+		vec3 accumulatedGi = mix(rawGi, clamp(ssgiHistSample.rgb, vec3(0.0), vec3(6.0)), historyWeight);
 		imageStore(noise_ssgi_img, halfPixel,
 			vec4(accumulatedGi, clamp(totalSamples / 16.0, 0.0, 1.0)));
 	}
@@ -213,7 +214,8 @@ void main() {
 		if (validVolHist) {
 			float volMotionConf = 1.0 - smoothstep(0.005, 0.08, motion);
 			vec4 prevVol = textureLod(noise_vol_history_sampler, safeHistoryUv, 0.0);
-			volResult = mix(volResult, max(prevVol, vec4(0.0)), 0.78 * volMotionConf);
+			if (!any(isnan(prevVol)) && !any(isinf(prevVol)))
+				volResult = mix(volResult, clamp(prevVol, vec4(0.0), vec4(4.0, 4.0, 4.0, 1.0)), 0.78 * volMotionConf);
 		}
 		#endif
 
