@@ -42,30 +42,44 @@ flat in int blockMaterialId;
 #include "/lib/noise_options.glsl"
 #include "/lib/noise_materials.glsl"
 #include "/lib/noise_shadows.glsl"
+#include "/lib/noise_voxel_lights.glsl"
 
-/* RENDERTARGETS: 0,3 */
+/* RENDERTARGETS: 0,1,2,3 */
 layout(location = 0) out vec4 color;
-layout(location = 1) out vec4 temporalShadowData;
+layout(location = 1) out vec4 normalData;
+layout(location = 2) out vec4 albedoData;
+layout(location = 3) out vec4 temporalShadowData;
 
 void main() {
 	color = texture(gtexture, texcoord) * glcolor;
+	if (color.a < alphaTestRef) {
+		discard;
+	}
 	vec3 terrainAlbedo = color.rgb;
+	vec3 worldNormalInit = noiseSafeNormalize(mat3(gbufferModelViewInverse) * noiseSafeNormalize(normal, vec3(0.0, 1.0, 0.0)), vec3(0.0, 1.0, 0.0));
+	bool isFoliageMat = (blockMaterialId >= 100 && blockMaterialId <= 103);
+	normalData = vec4(worldNormalInit * 0.5 + 0.5, isFoliageMat ? 0.75 : 1.0);
+	albedoData = vec4(clamp(terrainAlbedo, vec3(0.0), vec3(1.0)), 1.0);
 	temporalShadowData = vec4(0.0, lmcoord.y, lmcoord.x, 1.0);
 	vec3 lightmapColor = texture(lightmap, lmcoord).rgb;
 
 	// The lightmap supplies only motivated Minecraft light. Make its low end
 	// colder and its bright block-light range warmer and more concentrated.
 	float localLight = noiseLocalLight(lmcoord);
+	#if VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	float voxelFade = noiseVoxelGridMask(playerPosition, cameraPosition);
+	localLight *= mix(1.0, 0.30, voxelFade);
+	#endif
 	vec3 worldPosition = playerPosition + cameraPosition;
 	float lightFlicker = sin(worldPosition.x * 0.71 + worldPosition.z * 0.49 + frameTimeCounter * 8.0);
 	lightFlicker += sin(worldPosition.x * 1.21 - worldPosition.z * 0.37 + frameTimeCounter * 13.0) * 0.5;
 	vec3 heldLighting = noiseHeldLighting(playerPosition, relativeEyePosition,
 		heldBlockLightValue, heldItemId, heldBlockLightValue2, heldItemId2);
-	color.rgb = noiseApplyLightmap(color.rgb, lightmapColor, localLight, heldLighting);
+	// Dynamic Hand Lighting 2.0 is applied post-directional-shadow in deferred1.fsh
+	// so night moon shadows never crush held torch brightness. Keep heldLighting
+	// here for caveIsolation so held-lit caves do not get darkened.
+	color.rgb = noiseApplyLightmap(color.rgb, lightmapColor, localLight, vec3(0.0));
 	color.rgb *= 1.0 + lightFlicker * 0.035 * localLight;
-	if (color.a < alphaTestRef) {
-		discard;
-	}
 
 	// Sun and moon both provide a view-space light direction. This restores
 	// readable block faces while allowing Minecraft's lightmap to remain the
@@ -75,14 +89,21 @@ void main() {
 	// Block light should remain visible in the sun, but must not make a whole
 	// village look self-illuminated at noon.
 	color.rgb *= mix(1.0, mix(0.54, 1.0, nightFactor), localLight);
-	vec3 sunShadow = noiseSunShadow(shadowtex0, shadowtex1, shadowcolor0,
-		shadowProjection, shadowModelView, gbufferModelViewInverse,
-		playerPosition, normal, shadowLightPosition, frameCounter);
+	vec3 sunShadow = (daylight >= 0.999 && dot(normal, shadowLightPosition) <= 0.0)
+		? vec3(0.0)
+		: noiseSunShadow(shadowtex0, shadowtex1, shadowcolor0,
+			shadowProjection, shadowModelView, gbufferModelViewInverse,
+			playerPosition, normal, shadowLightPosition, frameCounter);
 	float shadowVisibility = dot(clamp(sunShadow, vec3(0.0), vec3(1.0)), NOISE_LUMA);
+	// Preserve directional visibility for contact shadows without another target.
+	albedoData.a = shadowVisibility;
 	float penumbraMask = smoothstep(0.001, 0.15, shadowVisibility)
 		* (1.0 - smoothstep(0.85, 0.999, shadowVisibility));
-	float animatedFoliage = ((blockMaterialId >= 100 && blockMaterialId <= 103) && WIND == 1)
-		? 0.45 : 0.0;
+	float animatedFoliage = 0.0;
+	#if WIND == 1
+	if (blockMaterialId == 100) animatedFoliage = 0.55;
+	else if (blockMaterialId >= 101 && blockMaterialId <= 103) animatedFoliage = 0.90;
+	#endif
 	temporalShadowData.r = max(penumbraMask, animatedFoliage);
 	color.rgb *= noiseDirectionalLightColored(normal, shadowLightPosition, daylight, sunShadow)
 		* noiseDirectionalTint(daylight);
@@ -110,11 +131,17 @@ void main() {
 	puddlePattern = clamp(puddlePattern, 0.0, 1.0);
 
 	// Wet horizontal material is visibly darker and colder, with irregular
-	// patches of dim sky sheen. The current rain strength makes it react now;
-	// wetness keeps the surface damp briefly after the storm ends.
+	// patches of dim sky sheen and subtle Fresnel/directional highlights.
 	color.rgb *= mix(vec3(1.0), vec3(0.46, 0.60, 0.66), wetSurface * 0.82);
 	float wetSheen = wetSurface * puddlePattern * smoothstep(0.25, 1.0, lmcoord.y);
-	color.rgb += vec3(0.095, 0.130, 0.160) * wetSheen;
+	vec3 toCameraDir = noiseSafeNormalize(-viewPosition, vec3(0.0, 0.0, 1.0));
+	vec3 safeViewNormal = noiseSafeNormalize(normal, vec3(0.0, 1.0, 0.0));
+	float wetFresnel = pow(1.0 - clamp(dot(safeViewNormal, toCameraDir), 0.0, 1.0), 3.0);
+	vec3 wetHalf = noiseSafeNormalize(toCameraDir + noiseSafeNormalize(shadowLightPosition, vec3(0.0, 1.0, 0.0)), vec3(0.0, 1.0, 0.0));
+	float wetSpecular = pow(max(dot(safeViewNormal, wetHalf), 0.0), 36.0) * shadowVisibility;
+	vec3 wetSkySheen = mix(vec3(0.045, 0.065, 0.085), vec3(0.11, 0.15, 0.19), daylight);
+	color.rgb += wetSkySheen * wetSheen * mix(0.65, 1.65, wetFresnel);
+	color.rgb += noiseDirectionalTint(daylight) * wetSpecular * wetSheen * mix(0.08, 0.24, daylight);
 
 	// Authored cave materials are evaluated from the unlit texture so their
 	// mineral pixels remain visible in darkness without making the host rock or
@@ -135,6 +162,8 @@ void main() {
 		color.rgb += vec3(0.035, 0.42, 0.82) * sourceFlicker * 0.62;
 	} else if (blockMaterialId == 112) {
 		color.rgb += vec3(0.88, 0.67, 0.28) * 0.30;
+	} else if (blockMaterialId >= 140 && blockMaterialId <= 158) {
+		color.rgb += noiseVoxelLightEmission(blockMaterialId) * 0.24;
 	}
 
 }

@@ -8,6 +8,8 @@
 // This avoids Iris 1.10.x expanding dummy format macros to zero before parsing.
 /*
 const int colortex0Format = RGBA16F;
+const int colortex1Format = RGBA8;
+const int colortex2Format = RGBA8;
 const int colortex3Format = RGBA8;
 const int colortex4Format = R8;
 const int colortex5Format = RGBA16F;

@@ -14,10 +14,13 @@ in vec3 viewNormal;
 
 #include "/lib/noise_common.glsl"
 
-/* RENDERTARGETS: 0 */
+/* RENDERTARGETS: 0,3 */
 layout(location = 0) out vec4 color;
 
+layout(location = 1) out vec4 handMaskData;
+
 void main() {
+	handMaskData = vec4(1.0, 0.0, 0.0, 0.0);
 	color = texture(gtexture, texcoord) * glcolor;
 	vec3 lightmapColor = texture(lightmap, lmcoord).rgb;
 	float localLight = noiseLocalLight(lmcoord);

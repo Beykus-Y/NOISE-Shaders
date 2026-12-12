@@ -56,6 +56,13 @@ vec3 reconstructViewPosition(vec2 uv, float depth) {
 	return view.xyz / max(view.w, 0.00001);
 }
 
+float noiseWaterViewZ(float depth) {
+	float zNdc = depth * 2.0 - 1.0;
+	float viewZ = gbufferProjectionInverse[2].z * zNdc + gbufferProjectionInverse[3].z;
+	float viewW = gbufferProjectionInverse[2].w * zNdc + gbufferProjectionInverse[3].w;
+	return viewZ / max(viewW, 1e-5);
+}
+
 vec2 rainRippleSlope(vec2 worldPosition, float strength, out float ringMask) {
 	// Work in a rotated, non-block-sized lattice. The first version used cells
 	// close to one Minecraft block and its otherwise hidden distribution became
@@ -109,7 +116,7 @@ vec2 rainRippleSlope(vec2 worldPosition, float strength, out float ringMask) {
 	return rippleToWorld * slope;
 }
 
-vec3 waterNormal(vec3 flatNormal) {
+vec3 waterNormal(vec3 flatNormal, float waveVisibility) {
 	#if WAVES == 0
 	return flatNormal;
 	#else
@@ -123,7 +130,7 @@ vec3 waterNormal(vec3 flatNormal) {
 		0.0,
 		cos(p) * 0.036 - cos(q) * 0.048 + cos(r) * 0.014
 	);
-	worldNormal = normalize(worldNormal + perturbation);
+	worldNormal = normalize(worldNormal + perturbation * waveVisibility);
 	return normalize(mat3(gbufferModelView) * worldNormal);
 	#endif
 }
@@ -177,6 +184,7 @@ bool traceScreenSpaceReflection(
 	float previousTravel = 0.04;
 	float previousDelta = 10000.0;
 
+	vec2 viewSize = vec2(viewWidth, viewHeight);
 	for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
 		if (travel > maximumDistance) break;
 		vec3 rayPosition = rayOrigin + rayDirection * travel;
@@ -186,12 +194,12 @@ bool traceScreenSpaceReflection(
 		if (clip.w <= 0.00001) break;
 		vec2 logicalUv = clip.xy / clip.w * 0.5 + 0.5;
 		if (any(lessThanEqual(logicalUv, vec2(0.002))) || any(greaterThanEqual(logicalUv, vec2(0.998)))) break;
-		vec2 uv = noiseProjectPhysicalUv(logicalUv, vec2(viewWidth, viewHeight), frameCounter);
+		vec2 uv = noiseProjectPhysicalUv(logicalUv, viewSize, frameCounter);
 
 		float sceneDepth = texture(depthtex1, uv).r;
 		if (sceneDepth < 0.9999) {
-			vec3 scenePosition = reconstructViewPosition(uv, sceneDepth);
-			float depthDelta = rayPosition.z - scenePosition.z;
+			float sceneViewZ = noiseWaterViewZ(sceneDepth);
+			float depthDelta = rayPosition.z - sceneViewZ;
 			float stepLength = travel - previousTravel;
 			float thickness = 0.055 + stepLength * 1.35 + travel * 0.006;
 
@@ -204,21 +212,21 @@ bool traceScreenSpaceReflection(
 					float middleTravel = (lowTravel + highTravel) * 0.5;
 					vec3 middlePosition = rayOrigin + rayDirection * middleTravel;
 					vec4 middleClip = gbufferProjection * vec4(middlePosition, 1.0);
-					refinedUv = noiseProjectPhysicalUv(middleClip.xy / middleClip.w * 0.5 + 0.5, vec2(viewWidth, viewHeight), frameCounter);
+					refinedUv = noiseProjectPhysicalUv(middleClip.xy / middleClip.w * 0.5 + 0.5, viewSize, frameCounter);
 					float middleDepth = texture(depthtex1, refinedUv).r;
 					if (middleDepth >= 0.9999) {
 						lowTravel = middleTravel;
 						continue;
 					}
-					vec3 middleScene = reconstructViewPosition(refinedUv, middleDepth);
-					float middleDelta = middlePosition.z - middleScene.z;
+					float middleSceneZ = noiseWaterViewZ(middleDepth);
+					float middleDelta = middlePosition.z - middleSceneZ;
 					if (middleDelta > 0.0) lowTravel = middleTravel;
 					else highTravel = middleTravel;
 				}
 
 				vec3 hitRayPosition = rayOrigin + rayDirection * highTravel;
 				vec4 hitClip = gbufferProjection * vec4(hitRayPosition, 1.0);
-				refinedUv = noiseProjectPhysicalUv(hitClip.xy / hitClip.w * 0.5 + 0.5, vec2(viewWidth, viewHeight), frameCounter);
+				refinedUv = noiseProjectPhysicalUv(hitClip.xy / hitClip.w * 0.5 + 0.5, viewSize, frameCounter);
 				float hitDepth = texture(depthtex1, refinedUv).r;
 				if (hitDepth < 0.9999) {
 					vec3 hitScenePosition = reconstructViewPosition(refinedUv, hitDepth);
@@ -226,7 +234,7 @@ bool traceScreenSpaceReflection(
 					float acceptedThickness = 0.10 + highTravel * 0.018;
 					float distanceOrder = length(hitScenePosition) - length(rayOrigin);
 					if (hitError < acceptedThickness && distanceOrder > -1.5) {
-						vec2 refinedLogicalUv = noiseUnjitterPhysicalUv(refinedUv, vec2(viewWidth, viewHeight), frameCounter);
+						vec2 refinedLogicalUv = noiseUnjitterPhysicalUv(refinedUv, viewSize, frameCounter);
 						float edgeDistance = min(min(refinedLogicalUv.x, 1.0 - refinedLogicalUv.x), min(refinedLogicalUv.y, 1.0 - refinedLogicalUv.y));
 						float edgeFade = smoothstep(0.012, 0.105, edgeDistance);
 						float distanceFade = 1.0 - smoothstep(maximumDistance * 0.68, maximumDistance, highTravel);
@@ -251,16 +259,20 @@ vec3 sampleSceneReflection(vec2 uv, float hitDistance) {
 	vec2 pixel = 1.0 / vec2(viewWidth, viewHeight);
 	float blurPixels = (REFLECTIONS == 2 ? 0.70 : 1.05) + min(hitDistance * 0.018, 1.25);
 	vec2 radius = pixel * blurPixels;
-	vec3 reflection = texture(colortex5, uv).rgb * 0.50;
-	reflection += texture(colortex5, uv + vec2(radius.x, 0.0)).rgb * 0.125;
-	reflection += texture(colortex5, uv - vec2(radius.x, 0.0)).rgb * 0.125;
-	reflection += texture(colortex5, uv + vec2(0.0, radius.y)).rgb * 0.125;
-	reflection += texture(colortex5, uv - vec2(0.0, radius.y)).rgb * 0.125;
+	vec2 hi = noiseRenderScale2(vec2(viewWidth, viewHeight)) - pixel * 0.5;
+	vec3 reflection = textureLod(colortex5, clamp(uv, pixel * 0.5, hi), 0.0).rgb * 0.50;
+	reflection += textureLod(colortex5, clamp(uv + vec2(radius.x, 0.0), pixel * 0.5, hi), 0.0).rgb * 0.125;
+	reflection += textureLod(colortex5, clamp(uv - vec2(radius.x, 0.0), pixel * 0.5, hi), 0.0).rgb * 0.125;
+	reflection += textureLod(colortex5, clamp(uv + vec2(0.0, radius.y), pixel * 0.5, hi), 0.0).rgb * 0.125;
+	reflection += textureLod(colortex5, clamp(uv - vec2(0.0, radius.y), pixel * 0.5, hi), 0.0).rgb * 0.125;
 	return reflection;
 }
 
 void main() {
 	vec4 waterTexture = texture(gtexture, texcoord) * glcolor;
+	// Attenuate waves once their phase changes by several radians per pixel.
+	float footprint = max(length(dFdx(playerPosition.xz)), length(dFdy(playerPosition.xz)));
+	float waveVisibility = float(WAVES) * (1.0 - smoothstep(1.0, 5.0, footprint));
 	if (waterTexture.a < alphaTestRef) discard;
 	vec3 worldPosition = playerPosition + cameraPosition;
 
@@ -307,8 +319,8 @@ void main() {
 
 	vec2 screenUv = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
 	float bottomDepth = texture(depthtex1, screenUv).r;
-	float waterThickness = 1.0;
-	if (bottomDepth < 0.9999) {
+	float waterThickness = 18.0;
+	if (bottomDepth < 1.0) {
 		vec3 bottomPosition = reconstructViewPosition(screenUv, bottomDepth);
 		waterThickness = clamp(length(bottomPosition - viewPosition), 0.0, 18.0);
 	}
@@ -318,8 +330,8 @@ void main() {
 	// Absorption changes hue but cannot create light. Keep only a tiny visual
 	// floor in a sealed cave so unlit deep water no longer looks emissive.
 	waterColor *= mix(0.004, 1.0, waterVisibility);
-	waterColor *= 1.0 + waveSignal * 0.030;
-	float waveCrest = smoothstep(0.55, 1.0, waveSignal) * float(WAVES);
+	waterColor *= 1.0 + waveVisibility * waveSignal * 0.030;
+	float waveCrest = smoothstep(0.55, 1.0, waveSignal) * waveVisibility;
 	waterColor += vec3(0.08, 0.12, 0.14) * waveCrest * 0.12
 		* waterVisibility;
 
@@ -329,10 +341,11 @@ void main() {
 	vec3 toCamera = normalize(-viewPosition);
 	if (dot(normal, toCamera) < 0.0) normal = -normal;
 	vec3 flatNormal = normal;
-	normal = waterNormal(normal);
+	normal = waterNormal(normal, waveVisibility);
 	float rainRing = 0.0;
+	float rippleDistanceFade = 1.0 - smoothstep(18.0, 28.0, length(viewPosition));
 	float rippleVisibility = rainStrength * skyVisibility * topWaterSurface
-		* (cameraUnderwater ? 0.0 : 1.0);
+		* rippleDistanceFade * (cameraUnderwater ? 0.0 : 1.0);
 	if (rippleVisibility > 0.001) {
 		vec2 rippleSlope = rainRippleSlope(worldPosition.xz, rainStrength, rainRing);
 		vec3 rippleWorldNormal = normalize(mat3(gbufferModelViewInverse) * normal
@@ -350,26 +363,28 @@ void main() {
 	if (!cameraUnderwater) {
 		vec3 darkEnvironment = deepWater * mix(0.001, 0.30, waterVisibility);
 		vec3 reflectionColor = darkEnvironment;
-		// Function arguments to mix are evaluated eagerly. Avoid the procedural
-		// cloud raymarch when the lightmap confirms that no sky is visible.
-		if (skyVisibility > 0.002) {
-			reflectionColor = mix(darkEnvironment,
-				skyReflection(reflectionDirection, daylight), skyVisibility);
-		}
 		float reflectionAmount = mix(REFLECTIONS == 2 ? 0.08 : 0.065,
 			REFLECTIONS == 2 ? 0.92 : 0.80, fresnel);
 		vec2 reflectionUv;
-		float mirrorConfidence;
-		float reflectionHitDistance;
+		float mirrorConfidence = 0.0;
+		float reflectionHitDistance = 0.0;
+		bool ssrHit = false;
 		vec3 reflectionOrigin = viewPosition + reflectionNormal * 0.065 + reflectionDirection * 0.08;
-		// Near-normal water contributes very little reflection after Fresnel. Skip
-		// the long SSR march there, and on effectively unlit water, while retaining
-		// all grazing-angle and locally illuminated reflections.
+		// Trace SSR before evaluating sky/cloud reflections so full-confidence
+		// terrain hits can skip the expensive cloud reflection raymarch.
 		if (reflectionAmount > 0.105 && waterVisibility > 0.008 &&
-			dot(reflectionDirection, reflectionNormal) > 0.001 &&
-			traceScreenSpaceReflection(reflectionOrigin, reflectionDirection, reflectionUv, mirrorConfidence, reflectionHitDistance)) {
+			dot(reflectionDirection, reflectionNormal) > 0.001) {
+			ssrHit = traceScreenSpaceReflection(reflectionOrigin, reflectionDirection,
+				reflectionUv, mirrorConfidence, reflectionHitDistance);
+		}
+		float ssrBlend = ssrHit ? mirrorConfidence * (REFLECTIONS == 2 ? 0.96 : 0.86) : 0.0;
+		if (skyVisibility > 0.002 && ssrBlend < 0.985) {
+			reflectionColor = mix(darkEnvironment,
+				skyReflection(reflectionDirection, daylight), skyVisibility);
+		}
+		if (ssrBlend > 0.001) {
 			vec3 sceneReflection = sampleSceneReflection(reflectionUv, reflectionHitDistance);
-			reflectionColor = mix(reflectionColor, sceneReflection, mirrorConfidence * (REFLECTIONS == 2 ? 0.96 : 0.86));
+			reflectionColor = mix(reflectionColor, sceneReflection, ssrBlend);
 		}
 		// Water is only strongly mirror-like at grazing angles. The old fixed
 		// 25-38% minimum made unlit cave water glow blue.
@@ -378,10 +393,14 @@ void main() {
 	#endif
 
 	vec3 lightDirection = normalize(sunPosition);
-	vec3 halfVector = normalize(toCamera + lightDirection);
+	vec3 halfVector = noiseSafeNormalize(toCamera + lightDirection, vec3(0.0));
 	float sunGlint = pow(max(dot(normal, halfVector), 0.0), REFLECTIONS == 2 ? 180.0 : 96.0);
 	if (!cameraUnderwater) {
 		waterColor += vec3(1.0, 0.84, 0.62) * sunGlint * daylight * skyVisibility * (REFLECTIONS == 2 ? 0.70 : 0.42);
+		vec3 moonDirection = -lightDirection;
+		vec3 moonHalf = noiseSafeNormalize(toCamera + moonDirection, vec3(0.0));
+		float moonGlint = pow(max(dot(normal, moonHalf), 0.0), REFLECTIONS == 2 ? 140.0 : 80.0);
+		waterColor += vec3(0.55, 0.68, 0.88) * moonGlint * nightFactor * skyVisibility * (REFLECTIONS == 2 ? 0.16 : 0.10);
 	}
 	// A small motivated highlight keeps the impact readable when the reflected
 	// environment is dark. It follows local lighting and never becomes emissive.

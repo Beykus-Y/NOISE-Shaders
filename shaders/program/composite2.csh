@@ -3,7 +3,11 @@
 
 // Temporal reconstruction follows the actual scene viewport. At 67% scale
 // this dispatches roughly 45% as many invocations as a display-sized resolve.
+#if AA_MODE == 2 && TEMPORAL_FRAMES > 1
 const vec2 workGroupsRender = vec2(NOISE_RENDER_SCALE, NOISE_RENDER_SCALE);
+#else
+const ivec3 workGroups = ivec3(1, 1, 1);
+#endif
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 uniform sampler2D colortex3;
@@ -37,12 +41,57 @@ float noiseLinearViewDepth(float depth) {
 	return abs(viewDepth.z / safeW);
 }
 
+// 5-tap Catmull-Rom history fetch preserves fine foliage and texture sharpness
+// during slow camera motion; neighborhood clamping below prevents ringing.
+vec4 noiseSampleHistoryCatmullRom(sampler2D historyTex, vec2 uv, ivec2 texSize) {
+	vec2 texSizeF = vec2(texSize);
+	vec2 samplePos = uv * texSizeF;
+	vec2 texCenter = floor(samplePos - 0.5) + 0.5;
+	vec2 f = samplePos - texCenter;
+	vec2 f2 = f * f;
+	vec2 f3 = f2 * f;
+
+	vec2 w0 = f2 - 0.5 * (f3 + f);
+	vec2 w1 = 1.5 * f3 - 2.5 * f2 + 1.0;
+	vec2 w3 = 0.5 * (f3 - f2);
+	vec2 w2 = 1.0 - w0 - w1 - w3;
+
+	vec2 w12 = w1 + w2;
+	vec2 offset12 = w2 / max(w12, vec2(1e-5));
+	vec2 invSize = 1.0 / texSizeF;
+	vec2 minUv = 0.5 * invSize;
+	vec2 maxUv = 1.0 - minUv;
+
+	vec2 tc0 = clamp((texCenter - 1.0) * invSize, minUv, maxUv);
+	vec2 tc3 = clamp((texCenter + 2.0) * invSize, minUv, maxUv);
+	vec2 tc12 = clamp((texCenter + offset12) * invSize, minUv, maxUv);
+
+	vec4 centerSample = texture(historyTex, tc12);
+	vec3 result =
+		texture(historyTex, vec2(tc12.x, tc0.y)).rgb * (w12.x * w0.y) +
+		texture(historyTex, vec2(tc0.x, tc12.y)).rgb * (w0.x * w12.y) +
+		centerSample.rgb * (w12.x * w12.y) +
+		texture(historyTex, vec2(tc3.x, tc12.y)).rgb * (w3.x * w12.y) +
+		texture(historyTex, vec2(tc12.x, tc3.y)).rgb * (w12.x * w3.y);
+	float weightSum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+	return vec4(max(result / max(weightSum, 1e-5), vec3(0.0)), centerSample.a);
+}
+
 vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 	ivec2 sourcePixel, ivec2 viewportSize, vec2 depthLogicalUv, vec3 currentColor) {
 	float encodedCount = noiseTemporalEncodeSamples(1.0);
 	#if AA_MODE != 2 || TEMPORAL_FRAMES <= 1
 	return vec4(currentColor, encodedCount);
 	#else
+	// Hand and held items move with the camera and animate on equip/swing without
+	// world-space motion vectors; exclude them from TAA to prevent translucency
+	// and ghosting over background terrain.
+	float preHandDepth = texelFetch(depthtex2, sourcePixel, 0).r;
+	vec4 metadata = texelFetch(colortex3, sourcePixel, 0);
+	float handMaskAlpha = metadata.a;
+	if (currentDepth + 1e-6 < preHandDepth || handMaskAlpha < 0.5) {
+		return vec4(currentColor, encodedCount);
+	}
 	bool skyPixel = currentDepth >= 0.999999;
 	vec4 previousClip;
 	if (skyPixel) {
@@ -62,6 +111,7 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 		// the ray can reach it;
 		// this captures camera translation without needing a separate cloud-depth
 		// history target. Rays outside cloud range keep directional reprojection.
+		#if NOISE_HAS_OVERWORLD_SKY == 1 && CLOUD_QUALITY > 0
 		float cloudPlaneDistance = (400.0 - cameraPosition.y) /
 			max(worldDirection.y, 1e-5);
 		if (worldDirection.y > 0.004 && cloudPlaneDistance > 0.0 &&
@@ -73,7 +123,9 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 			vec4 previousCloudView = gbufferPreviousModelView *
 				vec4(previousCloudPlayerPosition, 1.0);
 			previousClip = gbufferPreviousProjection * previousCloudView;
-		} else {
+		} else
+		#endif
+		{
 			vec3 previousViewDirection = mat3(gbufferPreviousModelView) *
 				worldDirection;
 			previousClip = gbufferPreviousProjection *
@@ -86,9 +138,8 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 		float safeW = abs(viewPosition.w) > 1e-6
 			? viewPosition.w : (viewPosition.w < 0.0 ? -1e-6 : 1e-6);
 		viewPosition /= safeW;
-		vec3 absolutePosition = (gbufferModelViewInverse *
-			vec4(viewPosition.xyz, 1.0)).xyz + cameraPosition;
-		vec3 previousPlayerPosition = absolutePosition - previousCameraPosition;
+		vec3 previousPlayerPosition = (gbufferModelViewInverse *
+			vec4(viewPosition.xyz, 1.0)).xyz + (cameraPosition - previousCameraPosition);
 		vec4 previousViewPosition = gbufferPreviousModelView *
 			vec4(previousPlayerPosition, 1.0);
 		previousClip = gbufferPreviousProjection * previousViewPosition;
@@ -106,20 +157,34 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 		+ length(gbufferProjection[2] - gbufferPreviousProjection[2]);
 	validHistory = validHistory && projectionDelta < 1e-5;
 
+	if (!validHistory) {
+		return vec4(currentColor, encodedCount);
+	}
+
 	vec2 safeHistoryUv = clamp(historyUv, halfPixel, vec2(1.0) - halfPixel);
-	vec4 historySample = texture(colortex6, safeHistoryUv);
 	ivec2 historyPixel = clamp(ivec2(floor(safeHistoryUv * vec2(outputSize))),
 		ivec2(0), outputSize - 1);
+	float previousDepth = texelFetch(noise_tsr_depth_sampler, historyPixel, 0).r;
+	if (!(previousDepth >= 0.0 && previousDepth <= 1.0) || skyPixel != (previousDepth >= 0.999999))
+		return vec4(currentColor, encodedCount);
 	if (!skyPixel) {
-		float previousDepth = texelFetch(noise_tsr_depth_sampler,
-			historyPixel, 0).r;
 		float expectedPreviousDepth = previousNdc.z * 0.5 + 0.5;
 		float previousViewDepth = noiseLinearViewDepth(previousDepth);
 		float expectedPreviousViewDepth = noiseLinearViewDepth(expectedPreviousDepth);
 		float depthTolerance = 0.035 + expectedPreviousViewDepth * 0.0025;
-		validHistory = validHistory &&
-			abs(previousViewDepth - expectedPreviousViewDepth) < depthTolerance;
+		if (abs(previousViewDepth - expectedPreviousViewDepth) >= depthTolerance) {
+			return vec4(currentColor, encodedCount);
+		}
 	}
+
+	// Exact texel centres reduce the cubic kernel to one tap.
+	vec2 delta = abs(safeHistoryUv * vec2(outputSize) - (vec2(historyPixel) + 0.5));
+	vec4 historySample;
+	if (max(delta.x, delta.y) < 0.002)
+		historySample = texelFetch(colortex6, historyPixel, 0);
+	else
+		historySample = noiseSampleHistoryCatmullRom(colortex6, safeHistoryUv, outputSize);
+	if (any(isnan(historySample)) || any(isinf(historySample))) return vec4(currentColor, encodedCount);
 
 	vec3 neighborhoodMin = currentColor;
 	vec3 neighborhoodMax = currentColor;
@@ -158,19 +223,16 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 	float colorConfidence = exp(-colorDifference * 4.0);
 	float depthEdge = smoothstep(0.02, 0.75,
 		abs(noiseLinearViewDepth(farthestDepth) - noiseLinearViewDepth(closestDepth)));
-	vec2 sourceUv = (vec2(sourcePixel) + 0.5) / vec2(outputSize);
-	float reactiveMask = texture(colortex3, sourceUv).r;
-	float opaqueDepth = texture(depthtex1, sourceUv).r;
-	float preHandDepth = texture(depthtex2, sourceUv).r;
+	float reactiveMask = metadata.r;
+	float opaqueDepth = texelFetch(depthtex1, sourcePixel, 0).r;
 	bool translucentPixel = currentDepth + 1e-6 < opaqueDepth;
-	bool handPixel = currentDepth + 1e-6 < preHandDepth;
-	float responsiveSurface = handPixel ? 0.08 : (translucentPixel ? 0.35 : 1.0);
+	float responsiveSurface = translucentPixel ? 0.35 : 1.0;
 	float reactiveConfidence = 1.0 - reactiveMask * 0.72;
 	// A confirmed opaque surface needs a temporal lock: sub-pixel coverage is
 	// expected to change with jitter and must not be mistaken for a scene cut.
 	// Depth reprojection still rejects actual disocclusions at silhouettes.
 	float lockFloor = mix(0.72, 0.12, max(reactiveMask,
-		handPixel ? 1.0 : (translucentPixel ? 0.72 : 0.0)));
+		translucentPixel ? 0.72 : 0.0));
 	colorConfidence = max(colorConfidence, lockFloor);
 	float edgeConfidence = mix(1.0, 0.82, depthEdge);
 	// Volumetric clouds are animated transparent content. A shorter effective
@@ -188,6 +250,9 @@ vec4 noiseTemporalResolve(ivec2 outputSize, float currentDepth,
 }
 
 void main() {
+	#if AA_MODE != 2 || TEMPORAL_FRAMES <= 1
+	return;
+	#endif
 	ivec2 sourcePixel = ivec2(gl_GlobalInvocationID.xy);
 	ivec2 outputSize = imageSize(noise_fsr_img);
 	ivec2 viewportSize = noiseRenderViewportSize(outputSize);

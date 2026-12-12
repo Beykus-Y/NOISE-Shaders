@@ -35,6 +35,15 @@ vec2 noiseRenderScale2(vec2 fullSize) {
     #endif
 }
 
+// Dispatch covers half the display. Only the lower-left half-scene is live.
+ivec2 noiseHalfScene(ivec2 displaySize, ivec2 storage) {
+    return min(storage, max(ivec2(1), noiseRenderViewportSize(displaySize) / 2));
+}
+
+vec2 noiseActiveUv(vec2 uv, ivec2 extent, ivec2 storage) {
+    return clamp(uv * vec2(extent), vec2(0.5), vec2(extent) - 0.5) / vec2(storage);
+}
+
 vec2 noiseTaaJitterPixels(int frameIndex) {
 	// Minecraft/Iris does not expose complete per-object motion vectors. Even a
 	// small projection phase therefore moves distant thin geometry faster than

@@ -39,7 +39,12 @@ layout(location = 0) out vec4 color;
 
 void main() {
 	vec4 scene = texture(colortex0, texcoord);
+	#if DEBUG_VIEW > 0
+	color = vec4(clamp(scene.rgb, 0.0, 1.0), sceneExposure);
+	return;
+	#endif
 	vec3 finalColor = scene.rgb;
+	vec2 screenNdc = noiseLogicalUv(texcoord, vec2(viewWidth, viewHeight)) * 2.0 - 1.0;
 	float daylight = noiseDaylight(sunPosition, gbufferModelView);
 	float nightFactor = noiseNight(daylight);
 
@@ -47,33 +52,43 @@ void main() {
 	#if BLOOM == 1
 	#if BLOOM_RESOLUTION == 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
 	vec2 logicalTexcoord = noiseLogicalUv(texcoord, vec2(viewWidth, viewHeight));
-	vec3 bloomContribution = texture(noise_bloom_sampler, logicalTexcoord).rgb;
+	ivec2 storage = textureSize(noise_bloom_sampler, 0);
+	ivec2 extent = noiseHalfScene(ivec2(viewWidth, viewHeight), storage);
+	vec3 bloomContribution = texture(noise_bloom_sampler, noiseActiveUv(logicalTexcoord, extent, storage)).rgb;
 	#else
-	vec2 pixel = 1.0 / vec2(viewWidth, viewHeight);
-	vec3 blur = vec3(0.0);
-	blur += texture(colortex0, texcoord + vec2( pixel.x, 0.0)).rgb;
-	blur += texture(colortex0, texcoord + vec2(-pixel.x, 0.0)).rgb;
-	blur += texture(colortex0, texcoord + vec2(0.0,  pixel.y)).rgb;
-	blur += texture(colortex0, texcoord + vec2(0.0, -pixel.y)).rgb;
-	blur *= 0.25;
+	vec2 viewSize = vec2(viewWidth, viewHeight);
+	vec2 pixel = 1.0 / viewSize;
+	vec2 renderScale = noiseRenderScale2(viewSize);
+	vec2 minUv = pixel * 0.5;
+	vec2 maxUv = renderScale - pixel * 0.5;
+	float resScale = max(viewHeight / 1080.0, 1.0);
+	vec2 innerStep = pixel * (1.25 * resScale);
+	vec3 blur = scene.rgb * 0.28;
+	blur += texture(colortex0, clamp(texcoord + vec2( innerStep.x,  innerStep.y), minUv, maxUv)).rgb * 0.18;
+	blur += texture(colortex0, clamp(texcoord + vec2(-innerStep.x,  innerStep.y), minUv, maxUv)).rgb * 0.18;
+	blur += texture(colortex0, clamp(texcoord + vec2( innerStep.x, -innerStep.y), minUv, maxUv)).rgb * 0.18;
+	blur += texture(colortex0, clamp(texcoord + vec2(-innerStep.x, -innerStep.y), minUv, maxUv)).rgb * 0.18;
 	// colortex0 is HDR: bloom only genuinely bright pixels instead of lifting
 	// ordinary torch-lit walls into a milky screen-wide veil.
 	float bloomMask = smoothstep(0.90, 1.80, dot(blur, NOISE_LUMA));
-	vec2 wide = pixel * 7.0;
-	vec3 wideBlur = vec3(0.0);
-	wideBlur += texture(colortex0, texcoord + vec2( wide.x, 0.0)).rgb;
-	wideBlur += texture(colortex0, texcoord + vec2(-wide.x, 0.0)).rgb;
-	wideBlur += texture(colortex0, texcoord + vec2(0.0,  wide.y)).rgb;
-	wideBlur += texture(colortex0, texcoord + vec2(0.0, -wide.y)).rgb;
-	wideBlur += texture(colortex0, texcoord + vec2( wide.x,  wide.y)).rgb;
-	wideBlur += texture(colortex0, texcoord + vec2(-wide.x,  wide.y)).rgb;
-	wideBlur += texture(colortex0, texcoord + vec2( wide.x, -wide.y)).rgb;
-	wideBlur += texture(colortex0, texcoord + vec2(-wide.x, -wide.y)).rgb;
-	wideBlur *= 0.125;
-	float nightBloomMask = smoothstep(0.72, 1.55, dot(wideBlur, NOISE_LUMA));
 	float bloomMedium = isEyeInWater == 0 ? 1.0 : (isEyeInWater == 1 ? 0.24 : 0.34);
 	vec3 bloomContribution = blur * bloomMask * mix(0.055, 0.10, nightFactor) * bloomMedium;
-	bloomContribution += wideBlur * nightBloomMask * nightFactor * 0.105 * bloomMedium;
+	if (nightFactor > 0.0) {
+		vec2 midStep = pixel * (4.25 * resScale);
+		vec2 outerStep = pixel * (7.50 * resScale);
+		vec3 wideBlur = vec3(0.0);
+		wideBlur += texture(colortex0, clamp(texcoord + vec2( midStep.x, 0.0), minUv, maxUv)).rgb;
+		wideBlur += texture(colortex0, clamp(texcoord + vec2(-midStep.x, 0.0), minUv, maxUv)).rgb;
+		wideBlur += texture(colortex0, clamp(texcoord + vec2(0.0,  midStep.y), minUv, maxUv)).rgb;
+		wideBlur += texture(colortex0, clamp(texcoord + vec2(0.0, -midStep.y), minUv, maxUv)).rgb;
+		wideBlur += texture(colortex0, clamp(texcoord + vec2( outerStep.x,  outerStep.y), minUv, maxUv)).rgb;
+		wideBlur += texture(colortex0, clamp(texcoord + vec2(-outerStep.x,  outerStep.y), minUv, maxUv)).rgb;
+		wideBlur += texture(colortex0, clamp(texcoord + vec2( outerStep.x, -outerStep.y), minUv, maxUv)).rgb;
+		wideBlur += texture(colortex0, clamp(texcoord + vec2(-outerStep.x, -outerStep.y), minUv, maxUv)).rgb;
+		wideBlur *= 0.125;
+		float nightBloomMask = smoothstep(0.72, 1.55, dot(wideBlur, NOISE_LUMA));
+		bloomContribution += wideBlur * nightBloomMask * nightFactor * 0.105 * bloomMedium;
+	}
 	#endif
 	#endif
 
@@ -147,23 +162,23 @@ void main() {
 	#endif
 
 	#ifdef NETHER
-	vec2 netherVignettePosition = texcoord * 2.0 - 1.0;
+	vec2 netherVignettePosition = screenNdc;
 	float netherVignette = 1.0 - dot(netherVignettePosition, netherVignettePosition) * 0.065;
 	finalColor *= clamp(netherVignette, 0.88, 1.0);
 	#elif defined(END)
-	vec2 endVignettePosition = texcoord * 2.0 - 1.0;
+	vec2 endVignettePosition = screenNdc;
 	float endVignette = 1.0 - dot(endVignettePosition, endVignettePosition) * 0.045;
 	finalColor *= clamp(endVignette, 0.91, 1.0);
 	#else
 	// A night-only cinematic falloff frames warm village lights while leaving
 	// the calibrated daytime image completely untouched.
-	vec2 nightVignettePosition = texcoord * 2.0 - 1.0;
+	vec2 nightVignettePosition = screenNdc;
 	float nightVignette = 1.0 - dot(nightVignettePosition, nightVignettePosition) * 0.055 * nightFactor;
 	finalColor *= clamp(nightVignette, 0.90, 1.0);
 	#endif
 
 	#if VIGNETTE == 1
-	vec2 vignettePosition = texcoord * 2.0 - 1.0;
+	vec2 vignettePosition = screenNdc;
 	float vignette = 1.0 - dot(vignettePosition, vignettePosition) * mix(0.04, 0.08, nightFactor);
 	finalColor *= clamp(vignette, 0.92, 1.0);
 	#endif

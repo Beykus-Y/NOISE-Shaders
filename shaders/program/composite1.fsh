@@ -12,6 +12,7 @@ uniform float viewHeight;
 uniform int frameCounter;
 uniform vec3 cameraPosition;
 uniform vec3 previousCameraPosition;
+uniform mat4 gbufferProjection;
 uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferModelViewInverse;
 uniform mat4 gbufferPreviousProjection;
@@ -22,9 +23,9 @@ in vec2 texcoord;
 #include "/lib/noise_antialiasing.glsl"
 #include "/lib/noise_temporal.glsl"
 
-/* RENDERTARGETS: 7,4 */
+/* RENDERTARGETS: 7 */
 layout(location = 0) out vec4 aaResult;
-layout(location = 1) out vec4 temporalMetadata;
+
 
 vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor) {
 	vec2 viewSize = vec2(viewWidth, viewHeight);
@@ -35,6 +36,11 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 	// Projection jitter changes the sub-pixel sample taken by rasterization, but
 	// the temporal result itself lives on a fixed logical pixel grid. Applying
 	// jitter again during reconstruction makes history coordinates oscillate.
+	float preHandDepth = texture(depthtex2, physicalUv).r;
+	float handMaskAlpha = texture(colortex3, physicalUv).a;
+	if (currentDepth + 1e-6 < preHandDepth || handMaskAlpha < 0.5) {
+		return vec4(currentColor, noiseTemporalEncodeSamples(1.0));
+	}
 	bool skyPixel = currentDepth >= 0.999999;
 	vec4 previousClip;
 	if (skyPixel) {
@@ -49,6 +55,7 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 			currentViewDirection);
 		// Clouds occupy a finite layer. Reproject through its representative
 		// midpoint when the view ray reaches it; otherwise keep pure direction.
+		#if NOISE_HAS_OVERWORLD_SKY == 1 && CLOUD_QUALITY > 0
 		float cloudPlaneDistance = (400.0 - cameraPosition.y) /
 			max(worldDirection.y, 1e-5);
 		if (worldDirection.y > 0.004 && cloudPlaneDistance > 0.0 &&
@@ -60,7 +67,9 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 			vec4 previousCloudView = gbufferPreviousModelView *
 				vec4(previousCloudPlayerPosition, 1.0);
 			previousClip = gbufferPreviousProjection * previousCloudView;
-		} else {
+		} else
+		#endif
+		{
 			vec3 previousViewDirection = mat3(gbufferPreviousModelView) *
 				worldDirection;
 			previousClip = gbufferPreviousProjection *
@@ -73,9 +82,8 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 		float safeViewW = abs(viewPosition.w) > 1e-6
 			? viewPosition.w : (viewPosition.w < 0.0 ? -1e-6 : 1e-6);
 		viewPosition /= safeViewW;
-		vec3 absolutePosition = (gbufferModelViewInverse *
-			vec4(viewPosition.xyz, 1.0)).xyz + cameraPosition;
-		vec3 previousPlayerPosition = absolutePosition - previousCameraPosition;
+		vec3 previousPlayerPosition = (gbufferModelViewInverse *
+			vec4(viewPosition.xyz, 1.0)).xyz + (cameraPosition - previousCameraPosition);
 		vec4 previousViewPosition = gbufferPreviousModelView *
 			vec4(previousPlayerPosition, 1.0);
 		previousClip = gbufferPreviousProjection * previousViewPosition;
@@ -90,8 +98,16 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 	validProjection = validProjection && all(lessThan(historyUv, scale - pixelSize * 0.5));
 	validProjection = validProjection && length(cameraPosition - previousCameraPosition) < 8.0;
 	validProjection = validProjection && frameCounter > 1;
+	float projectionDelta = length(gbufferProjection[0] - gbufferPreviousProjection[0])
+		+ length(gbufferProjection[1] - gbufferPreviousProjection[1])
+		+ length(gbufferProjection[2] - gbufferPreviousProjection[2]);
+	validProjection = validProjection && projectionDelta < 1e-5;
 
-	vec4 historySample = texture(colortex6, clamp(historyUv, pixelSize * 0.5, scale - pixelSize * 0.5));
+	vec4 fresh = vec4(currentColor, noiseTemporalEncodeSamples(1.0));
+	if (!validProjection) return fresh;
+	vec4 historySample = textureLod(colortex6, historyUv, 0.0);
+	if (any(isnan(historySample)) || any(isinf(historySample)) ||
+     skyPixel != (historySample.a >= 0.999999)) return fresh;
 	if (!skyPixel) {
 		float expectedPreviousDepth = previousNdc.z * 0.5 + 0.5;
 		float depthTolerance = mix(0.0040, 0.0008,
@@ -100,13 +116,14 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 			abs(historySample.a - expectedPreviousDepth) < depthTolerance;
 	}
 
+	if (!validProjection) return fresh;
 	vec3 neighborhoodMin = currentColor;
 	vec3 neighborhoodMax = currentColor;
 	vec3 neighborhoodAverage = vec3(0.0);
 	for (int y = -1; y <= 1; ++y) {
 		for (int x = -1; x <= 1; ++x) {
 			vec2 sampleUv = noiseClampSourceUv(physicalUv + vec2(x, y) * pixelSize, pixelSize);
-			vec3 sampleColor = texture(colortex0, sampleUv).rgb;
+			vec3 sampleColor = textureLod(colortex0, sampleUv, 0.0).rgb;
 			neighborhoodMin = min(neighborhoodMin, sampleColor);
 			neighborhoodMax = max(neighborhoodMax, sampleColor);
 			neighborhoodAverage += sampleColor;
@@ -121,22 +138,13 @@ vec4 noiseTemporalResolve(vec2 physicalUv, float currentDepth, vec3 currentColor
 		max(length(neighborhoodAverage) + 0.08, 0.08);
 	float motionConfidence = 1.0 - smoothstep(0.002, 0.075, motion);
 	float colorConfidence = exp(-colorDifference * 3.5);
-	// Stochastic soft shadows intentionally change between frames. Treating
-	// that variation as a scene change capped their effective history at only a
-	// few samples, regardless of TEMPORAL_FRAMES. The gbuffer penumbra mask
-	// raises the confidence only for shadow integration; ordinary surfaces keep
-	// the stricter color rejection used to prevent ghosting.
-	float penumbraMask = texture(colortex3, physicalUv).r;
-	// Static PCF no longer needs near-unconditional history acceptance. A modest
-	// floor still suppresses sub-pixel shimmer without leaving a second shadow
-	// silhouette behind moving geometry or a moving sun.
-	colorConfidence = mix(colorConfidence, max(colorConfidence, 0.82), penumbraMask);
+	// Red also marks animated vegetation, so higher values shorten history.
+	float reactive = textureLod(colortex3, physicalUv, 0.0).r;
+	colorConfidence *= 1.0 - reactive * 0.72;
 	float skyResponse = skyPixel ? 0.72 : 1.0;
-	float opaqueDepth = texture(depthtex1, physicalUv).r;
-	float preHandDepth = texture(depthtex2, physicalUv).r;
+	float opaqueDepth = textureLod(depthtex1, physicalUv, 0.0).r;
 	bool translucentPixel = currentDepth + 1e-6 < opaqueDepth;
-	bool handPixel = currentDepth + 1e-6 < preHandDepth;
-	float responsiveSurface = handPixel ? 0.12 : (translucentPixel ? 0.42 : 1.0);
+	float responsiveSurface = translucentPixel ? 0.42 : 1.0;
 	float historyConfidence = validProjection
 		? motionConfidence * colorConfidence * skyResponse * responsiveSurface
 		: 0.0;
@@ -175,7 +183,7 @@ void main() {
 			currentColor = noiseFxaa(colortex0, texcoord, pixelSize);
 		#endif
 	#elif AA_MODE == 2
-		// The Iris compute path resolves temporal history once at display
+		// The Iris compute path resolves temporal history once at scene
 		// resolution. This remains the non-compute compatibility fallback.
 		#if TEMPORAL_FRAMES > 1 && !(defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES)
 			vec4 temporalResult = noiseTemporalResolve(sourceUv, currentDepth, currentColor);
@@ -190,5 +198,4 @@ void main() {
 	if (all(equal(ivec2(gl_FragCoord.xy), ivec2(0, 0)))) {
 		aaResult.a = currentExposure;
 	}
-	temporalMetadata = vec4(encodedSampleCount, 0.0, 0.0, 1.0);
 }

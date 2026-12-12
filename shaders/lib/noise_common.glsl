@@ -3,6 +3,7 @@
 
 #ifndef NOISE_COMMON_GLSL
 #define NOISE_COMMON_GLSL
+#include "/lib/noise_options.glsl"
 
 const vec3 NOISE_LUMA = vec3(0.2126, 0.7152, 0.0722);
 
@@ -42,8 +43,8 @@ vec3 noiseApplyLightmap(vec3 baseColor, vec3 lightmapColor, float localLight, ve
 	vec3 lightTint = mix(vec3(0.64, 0.66, 0.88), vec3(1.05, 0.86, 0.70), localLight);
 	float lightContrast = mix(0.78, 1.58, pow(localLight, 1.64));
 	#else
-	vec3 lightTint = mix(vec3(0.66, 0.75, 0.90), vec3(1.12, 0.94, 0.68), localLight);
-	float lightContrast = mix(0.68, 1.65, pow(localLight, 1.7));
+	vec3 lightTint = mix(vec3(0.66, 0.75, 0.90), vec3(1.06, 0.80, 0.50), localLight);
+	float lightContrast = mix(0.68, 1.28, pow(localLight, 1.65));
 	#endif
 	vec3 worldLighting = lightmapColor * lightTint * lightContrast;
 	// Combine independent light sources as energy before applying the material.
@@ -110,10 +111,14 @@ vec3 noiseDirectionalLightColored(vec3 viewNormal, vec3 lightPosition, float day
 }
 
 vec3 noiseHeldItemColor(int itemId) {
-	if (itemId == 111) return vec3(0.16, 0.48, 1.00);
-	if (itemId == 112) return vec3(1.00, 0.78, 0.44);
-	if (itemId == 113) return vec3(1.00, 0.30, 0.055);
-	return vec3(1.00, 0.64, 0.32);
+	if (itemId == 111 || itemId == 140 || itemId == 150) return vec3(0.22, 0.74, 1.00);
+	if (itemId == 112 || itemId == 142) return vec3(1.00, 0.80, 0.40);
+	if (itemId == 113 || itemId == 147) return vec3(1.00, 0.34, 0.06);
+	if (itemId == 143 || itemId == 156) return vec3(0.36, 0.96, 0.52);
+	if (itemId == 144 || itemId == 148 || itemId == 157) return vec3(0.84, 0.50, 1.00);
+	if (itemId == 145 || itemId == 154) return vec3(1.00, 0.16, 0.10);
+	if (itemId == 155) return vec3(0.28, 0.65, 1.00);
+	return vec3(1.00, 0.56, 0.20);
 }
 
 vec3 noiseHeldLighting(
@@ -124,6 +129,9 @@ vec3 noiseHeldLighting(
 	int offLightValue,
 	int offItemId
 ) {
+	#if HAND_LIGHT == 0
+	return vec3(0.0);
+	#endif
 	float mainStrength = clamp(float(mainLightValue) / 15.0, 0.0, 1.0);
 	float offStrength = clamp(float(offLightValue) / 15.0, 0.0, 1.0);
 	if (max(mainStrength, offStrength) <= 0.0) return vec3(0.0);
@@ -138,7 +146,7 @@ vec3 noiseHeldLighting(
 	// inverse-square curve technically reached ten blocks, but after material
 	// response and tonemapping it became imperceptible beyond roughly three.
 	// Keep a soft near field and retain enough energy through blocks 4-8.
-	float falloff = pow(1.0 / (1.0 + lightDistanceSquared * 0.040), 1.08);
+	float falloff = pow(1.0 / (1.0 + lightDistanceSquared * 0.055), 1.08);
 	float sourceStrength = max(mainStrength, offStrength);
 	float usefulRange = mix(2.5, 8.5, sourceStrength);
 	float rangeFade = 1.0 - smoothstep(usefulRange - 1.25, usefulRange + 1.0, lightDistance);
@@ -148,7 +156,7 @@ vec3 noiseHeldLighting(
 	vec3 mainLighting = noiseHeldItemColor(mainItemId) * mainStrength;
 	vec3 offLighting = noiseHeldItemColor(offItemId) * offStrength;
 	vec3 sourceLighting = max(mainLighting, offLighting);
-	return sourceLighting * falloff * rangeFade * 0.98;
+	return sourceLighting * falloff * rangeFade * 0.72;
 }
 
 vec3 noiseAtmosphereColor(vec3 baseFog, float daylight, float rainStrength) {
@@ -177,13 +185,19 @@ vec3 noiseAtmosphereColor(vec3 baseFog, float daylight, float rainStrength) {
 }
 
 vec3 noiseFilmic(vec3 value) {
-	// Neutral ACES-like curve with a gentle shoulder for Minecraft's bright blocks.
+	// Blend per-channel ACES with luminance-preserving ACES so bright colored
+	// lights (torches, redstone, soul lanterns) retain their hue instead of
+	// desaturating into washed-out white-beige on the shoulder.
 	const float a = 2.51;
 	const float b = 0.03;
 	const float c = 2.43;
 	const float d = 0.59;
 	const float e = 0.14;
-	return clamp((value * (a * value + b)) / (value * (c * value + d) + e), 0.0, 1.0);
+	vec3 perChannel = clamp((value * (a * value + b)) / (value * (c * value + d) + e), 0.0, 1.0);
+	float luma = dot(max(value, vec3(0.0)), NOISE_LUMA);
+	float mappedLuma = clamp((luma * (a * luma + b)) / (luma * (c * luma + d) + e), 0.0, 1.0);
+	vec3 lumaPreserving = luma > 1e-5 ? clamp(value * (mappedLuma / luma), 0.0, 1.0) : vec3(0.0);
+	return mix(perChannel, lumaPreserving, 0.45);
 }
 
 float noiseHash(vec2 p) {

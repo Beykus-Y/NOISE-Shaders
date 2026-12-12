@@ -10,7 +10,7 @@ in vec4 glcolor;
 const int shadowMapResolution = 2048; // [1024 1536 2048 3072 4096]
 // Ultra keeps chests, signs, mobs and other entities in the shadow pass for the
 // full configured distance. Lower profiles can trade that range for performance.
-const float entityShadowDistanceMul = 1.00; // [0.25 0.50 1.00]
+const float entityShadowDistanceMul = 0.50; // [0.25 0.50 1.00]
 
 layout(location = 0) out vec4 color;
 

@@ -20,8 +20,9 @@ in vec3 viewNormal;
 
 #include "/lib/noise_common.glsl"
 
-/* RENDERTARGETS: 0 */
+/* RENDERTARGETS: 0,3 */
 layout(location = 0) out vec4 color;
+layout(location = 1) out vec4 handMaskData;
 
 int noiseRenderedHeldItemId() {
 	#ifdef IS_IRIS
@@ -37,13 +38,15 @@ int noiseRenderedHeldItemId() {
 
 void main() {
 	color = texture(gtexture, texcoord) * glcolor;
+	if (color.a < alphaTestRef) {
+		discard;
+	}
+	// Mark hand pixels with colortex3.a = 0.0 so TAA reliably excludes them.
+	handMaskData = vec4(1.0, 0.0, 0.0, 0.0);
 	vec3 itemAlbedo = color.rgb;
 	vec3 lightmapColor = texture(lightmap, lmcoord).rgb;
 	float localLight = noiseLocalLight(lmcoord);
 	color.rgb = noiseApplyLightmap(color.rgb, lightmapColor, localLight);
-	if (color.a < alphaTestRef) {
-		discard;
-	}
 
 	float daylight = noiseDaylight(sunPosition, gbufferModelView);
 	float nightFactor = noiseNight(daylight);
@@ -65,4 +68,5 @@ void main() {
 		color.rgb = max(color.rgb, itemAlbedo * vec3(1.00, 0.91, 0.70) * 0.74);
 		color.rgb += vec3(0.82, 0.62, 0.22) * itemEmissionMask * 0.30;
 	}
+	color.a = 1.0;
 }
