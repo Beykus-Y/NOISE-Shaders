@@ -138,6 +138,9 @@ vec3 noiseEvaluateHandLighting2(
 	#else
 	if (mainLightValue <= 0 && offLightValue <= 0) return vec3(0.0);
 
+	vec3 fromTorso = playerPos + relativeEyePos + vec3(0.0, 0.45, 0.0);
+	float reach = float(HAND_LIGHT_RANGE) + 0.21;
+	if (dot(fromTorso, fromTorso) > reach * reach) return vec3(0.0);
 	vec3 totalHandLight = vec3(0.0);
 	if (mainLightValue > 0) {
 		vec3 mainOrigin = noiseHandLightOrigin(relativeEyePos, modelViewInv, 1.0);

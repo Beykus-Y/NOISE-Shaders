@@ -27,10 +27,9 @@ void main() {
 		renderStage != MC_RENDER_STAGE_HAND_TRANSLUCENT);
 	if (isTerrainStage && dot(abs(at_midBlock.xyz), vec3(1.0)) > 0.001) {
 		vec3 voxPlayerPos = (shadowModelViewInverse * gl_ModelViewMatrix * vertex).xyz;
-		vec3 voxWorldPos = voxPlayerPos + cameraPosition;
-		ivec3 blockCoord = ivec3(floor(voxWorldPos + at_midBlock.xyz / 64.0));
-		ivec3 voxelCoord = blockCoord - noiseVoxelOrigin(cameraPosition);
-		if (all(greaterThanEqual(voxelCoord, ivec3(0))) &&
+		ivec3 voxelCoord = ivec3(floor(voxPlayerPos + fract(cameraPosition)
+   + at_midBlock.xyz / 64.0)) + ivec3(NOISE_VOXEL_HALF);
+  if (all(greaterThanEqual(voxelCoord, ivec3(0))) &&
 			all(lessThan(voxelCoord, ivec3(NOISE_VOXEL_SIZE)))) {
 			int voxBlockId = int(floor(mc_Entity.x + 0.5));
 			bool isNonSolid = (voxBlockId >= 100 && voxBlockId <= 104) ||

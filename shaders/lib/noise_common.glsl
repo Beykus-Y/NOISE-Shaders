@@ -3,6 +3,7 @@
 
 #ifndef NOISE_COMMON_GLSL
 #define NOISE_COMMON_GLSL
+#include "/lib/noise_options.glsl"
 
 const vec3 NOISE_LUMA = vec3(0.2126, 0.7152, 0.0722);
 
@@ -128,6 +129,9 @@ vec3 noiseHeldLighting(
 	int offLightValue,
 	int offItemId
 ) {
+	 #if HAND_LIGHT == 0
+	return vec3(0.0);
+	#endif
 	float mainStrength = clamp(float(mainLightValue) / 15.0, 0.0, 1.0);
 	float offStrength = clamp(float(offLightValue) / 15.0, 0.0, 1.0);
 	if (max(mainStrength, offStrength) <= 0.0) return vec3(0.0);

@@ -20,9 +20,7 @@ vec3 noiseVoxelWorldToUvw(vec3 worldPos, vec3 camPos) {
 
 // Smoothly fades voxel lighting inside the 64^3 cube before reaching the edge.
 float noiseVoxelGridMask(vec3 playerPos, vec3 camPos) {
-	vec3 worldPos = playerPos + camPos;
-	vec3 center = vec3(noiseVoxelOrigin(camPos)) + vec3(float(NOISE_VOXEL_HALF) + 0.5);
-	vec3 d = abs(worldPos - center);
+	vec3 d = abs(playerPos + fract(camPos) - 0.5);
 	float boxDist = max(d.x, max(d.y, d.z));
 	return 1.0 - smoothstep(23.0, 30.0, boxDist);
 }

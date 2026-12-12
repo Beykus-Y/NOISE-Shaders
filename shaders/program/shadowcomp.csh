@@ -11,6 +11,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
 
 uniform usampler3D noise_voxel_geo_sampler;
 uniform sampler3D noise_voxel_light_b_sampler;
+uniform int frameCounter;
 uniform vec3 cameraPosition;
 uniform vec3 previousCameraPosition;
 
@@ -24,8 +25,9 @@ void main() {
 	if (any(greaterThanEqual(coord, ivec3(NOISE_VOXEL_SIZE)))) return;
 
 	ivec3 shiftOffset = noiseVoxelOrigin(cameraPosition) - noiseVoxelOrigin(previousCameraPosition);
-	if (abs(shiftOffset.x) > 16 || abs(shiftOffset.y) > 16 || abs(shiftOffset.z) > 16) {
-		shiftOffset = ivec3(0);
+	if (frameCounter <= 1 || abs(shiftOffset.x) > 16 || abs(shiftOffset.y) > 16 || abs(shiftOffset.z) > 16) {
+		// Reject the entire old volume while still injecting current emitters.
+		shiftOffset = ivec3(NOISE_VOXEL_SIZE);
 	}
 	vec3 light = noiseVoxelPropagateTiled(noise_voxel_geo_sampler,
 		noise_voxel_light_b_sampler, coord, shiftOffset);
