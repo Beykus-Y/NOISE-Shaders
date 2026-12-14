@@ -149,8 +149,11 @@ vec3 skyReflection(vec3 rayDirection, float daylight) {
 	vec3 zenith = mix(vec3(0.025, 0.030, 0.040), vec3(0.050, 0.23, 0.54), daylight);
 	vec3 horizonColor = mix(vec3(0.090, 0.098, 0.112), vec3(0.62, 0.74, 0.84), daylight);
 	vec3 sky = mix(horizonColor, zenith, horizon);
+	vec3 sunWorldDirection = noiseSafeNormalize(mat3(gbufferModelViewInverse) * sunPosition,
+		vec3(0.0, 1.0, 0.0));
+	sky = noiseLowSunSky(sky, worldRay.y, sunWorldDirection.y,
+		dot(worldRay, sunWorldDirection), rainStrength);
 	#if CLOUD_QUALITY > 0
-	vec3 sunWorldDirection = normalize(mat3(gbufferModelViewInverse) * sunPosition);
 	vec4 cloudLayer = noiseCloudLayer(worldRay, cameraPosition, sunWorldDirection,
 		daylight, rainStrength, frameTimeCounter, gl_FragCoord.xy,
 		frameCounter, true);

@@ -57,6 +57,7 @@ vec3 calcSkyColor(vec3 pos) {
 	float sunAlignment = clamp(dot(viewDirection, sunDirection), 0.0, 1.0);
 	float sunGlow = smoothstep(0.72, 1.0, sunAlignment);
 	sky += vec3(1.0, 0.74, 0.42) * sunGlow * daylight * 0.32;
+	sky = noiseLowSunSky(sky, upDot, sunHeight, sunAlignment, rainStrength);
 	float sunDisk = smoothstep(0.9990, 0.99972, sunAlignment);
 	sky += vec3(1.0, 0.92, 0.74) * sunDisk * daylight * 3.0;
 	vec3 moonDirection = noiseSafeNormalize(moonPosition, vec3(0.0, 1.0, 0.0));
