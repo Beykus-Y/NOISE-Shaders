@@ -27,6 +27,21 @@ float noiseDaylight(vec3 sunPosition, mat4 modelView) {
 	#endif
 }
 
+// Long paths through the atmosphere lose blue first. Shape the tint in
+// angular space so the visible sky and a reflected ray share one solar lobe.
+// Fade into civil twilight, not through the whole night or a rain front.
+vec3 noiseLowSunSky(vec3 sky, float elevation, float sunHeight,
+		float sunAlignment, float rain) {
+	float lowSun = smoothstep(-0.15, 0.04, sunHeight)
+		* (1.0 - smoothstep(0.18, 0.46, sunHeight));
+	float nearHorizon = 1.0 - smoothstep(0.06, 0.52, abs(elevation));
+	float forward = smoothstep(0.30, 0.99, sunAlignment);
+	float weight = lowSun * nearHorizon * forward * (1.0 - smoothstep(0.0, 0.85, rain));
+	// Preserve the base gradient and the separate high-radiance sun disk.
+	vec3 scattered = sky * vec3(1.09, 0.63, 0.34) + vec3(0.22, 0.065, 0.018);
+	return mix(sky, scattered, weight);
+}
+
 float noiseNight(float daylight) {
 	return 1.0 - smoothstep(0.03, 0.42, daylight);
 }
