@@ -144,6 +144,11 @@ float noiseVolumetricCloudTransmission(
 	#endif
 }
 
+#if !defined NETHER && !defined END && VOXEL_VOLUMETRICS == 1 && VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+uniform ivec2 eyeBrightnessSmooth;
+uniform int isEyeInWater;
+#endif
+
 // Returns vec4(accumulatedScattering.rgb, transmittance).
 vec4 noiseIntegrateVolumetricLight2(
 	vec3 viewRayEnd,
@@ -221,6 +226,12 @@ vec4 noiseIntegrateVolumetricLight2(
 		daylight, rainStrength, twilight, lightStrength, anisotropy);
 	float phase = noiseVolumetricPhase(cosineTheta, anisotropy);
 	#endif
+	#if !defined NETHER && !defined END && VOXEL_VOLUMETRICS == 1 && VOXEL_LIGHTING > 0 && defined IRIS_FEATURE_COMPUTE_SHADERS && defined IRIS_FEATURE_CUSTOM_IMAGES
+	// Iris stores sky light in the second coordinate on a 0..240 scale.
+	// Keep open ravines, above-ground interiors and submerged views unchanged.
+	float caveAir = isEyeInWater == 0 ? (1.0 - smoothstep(16.0, 144.0, float(eyeBrightnessSmooth.y)))
+		* (1.0 - smoothstep(42.0, 62.0, cameraWorldPosition.y)) : 0.0;
+	#endif
 	for (int sampleIndex = 0; sampleIndex < effectiveSteps; ++sampleIndex) {
 		float sampleDistance = (float(sampleIndex) + rayJitter) * stepLength;
 		vec3 playerPosition = playerDirection * sampleDistance;
@@ -262,6 +273,15 @@ vec4 noiseIntegrateVolumetricLight2(
 				vec3 voxLight = max(textureLod(voxelLightTex, voxUvw, 0.0).rgb, vec3(0.0));
 				float voxScatterCoeff = (density * 12.0 + 0.008) * stepLength *
 					voxMask * float(LIGHT_SCATTERING) * float(VOXEL_LIGHT_STRENGTH);
+				#if !defined NETHER && !defined END
+				// Weak LPV tails accumulate along an entire tunnel. Thin only this
+				// in-scattering, retaining a soft pocket around strong local sources.
+				// One gain for all channels preserves the hue of sea lanterns.
+				float peakLight = max(voxLight.r, max(voxLight.g, voxLight.b));
+				float localHalo = smoothstep(0.52, 1.24, peakLight);
+				float deepAir = caveAir * (1.0 - smoothstep(42.0, 62.0, worldPosition.y));
+				voxScatterCoeff *= mix(1.0, mix(0.06, 0.72, localHalo), deepAir);
+				#endif
 				vec3 voxContribution = transmittance * voxLight * voxScatterCoeff;
 				accumulatedScattering += voxContribution;
 				voxelOnlyScattering += voxContribution;
