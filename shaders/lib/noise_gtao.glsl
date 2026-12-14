@@ -111,8 +111,10 @@ float noiseComputeGtao(
 			}
 		}
 
-		float h1 = nAngle + max(-acos(clamp(maxCos1, -1.0, 1.0)) - nAngle, -1.57079632679);
-		float h2 = nAngle + min( acos(clamp(maxCos2, -1.0, 1.0)) - nAngle,  1.57079632679);
+		// nAngle is positive toward +omega. Bound the negative arc with
+		// the -omega samples (2), and the positive arc with +omega (1).
+		float h1 = nAngle + max(-acos(clamp(maxCos2, -1.0, 1.0)) - nAngle, -1.57079632679);
+		float h2 = nAngle + min( acos(clamp(maxCos1, -1.0, 1.0)) - nAngle,  1.57079632679);
 		visibility += projNormalLen * noiseGtaoIntegrateArc(h1, h2, nAngle, sinN, cosN);
 	}
 
