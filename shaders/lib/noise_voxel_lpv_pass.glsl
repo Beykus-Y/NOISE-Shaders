@@ -31,9 +31,9 @@ vec3 noiseVoxelPropagateTiled(
 		noiseLoadCell(srcLightTex, coord - l + h, shiftOffset);
 	barrier();
 
-	uint packed = texelFetch(geoTex, coord, 0).r;
-	bool isOpaque = (packed & 1u) != 0u;
-	int lightId = int(packed >> 8u);
+	uint voxelBits = texelFetch(geoTex, coord, 0).r;
+	bool isOpaque = (voxelBits & 1u) != 0u;
+	int lightId = int(voxelBits >> 8u);
 	vec3 emitted = lightId > 0 ? noiseVoxelLightEmission(lightId) : vec3(0.0);
 	if (isOpaque && lightId == 0) {
 		return vec3(0.0);
